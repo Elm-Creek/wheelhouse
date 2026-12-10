@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { fetchFleet } from "./api";
-import { ago, bytes, pct } from "./format";
-import type { Fleet, Machine, MachineStatus, Session, SessionState } from "./types";
+import { get, message, post } from "../../shared/api";
+import { ago, bytes, pct } from "../../shared/format";
+import type { Fleet, Handoff, Machine, MachineStatus, Session, SessionState } from "../../shared/types";
 
 // Status is never colour alone: every state has a glyph and a word.
 const MACHINE_STATUS: Record<MachineStatus, { glyph: string; label: string }> = {
@@ -145,7 +145,15 @@ function MachineCard({ machine: m }: { machine: Machine }) {
   );
 }
 
-function SessionRow({ s, now }: { s: Session; now: number }) {
+/** Why a session cannot be sent to a machine, or "" if it can. */
+function blocked(s: Session, m: Machine): string {
+  if (m.status === "offline") return `${m.name} is offline`;
+  if (!m.session_adapter || m.session_adapter === "none") return `${m.name} has no session layer`;
+  if (!m.agents.includes(s.agent)) return `${m.name} does not have ${s.agent} installed`;
+  return "";
+}
+
+function SessionRow({ s, now, targets, sending, onSend }: { s: Session; now: number; targets: Machine[]; sending: Handoff | undefined; onSend: (s: Session, to: Machine) => void }) {
   const state = SESSION_STATE[s.state] ?? SESSION_STATE.idle;
   const where = s.repo ? s.repo : s.cwd.split("/").pop() ?? "";
   return (
@@ -162,9 +170,34 @@ function SessionRow({ s, now }: { s: Session; now: number }) {
         {where}
         {s.branch && <span className="branch">{s.branch}</span>}
       </td>
+      <td className="task" title={s.task_title}>
+        {s.task_id ? (
+          <>
+            <span className="task-id">{s.task_id}</span> {s.task_title}
+          </>
+        ) : (
+          <span className="muted">–</span>
+        )}
+      </td>
       <td className="num">{s.last_activity_ms > 0 ? `${ago(now - s.last_activity_ms)} ago` : "–"}</td>
       <td className="doing" title={s.msg || s.title}>
         <div>{s.msg || s.title}</div>
+      </td>
+      <td className="send">
+        {sending ? (
+          <span className="muted" role="status">
+            {sending.steps[sending.steps.length - 1] ?? `sending to ${sending.to}`}…
+          </span>
+        ) : (
+          targets.map((m) => {
+            const why = blocked(s, m);
+            return (
+              <button key={m.id} disabled={why !== ""} title={why || `Move this session${s.task_id ? " and its task" : ""} to ${m.name}`} onClick={() => onSend(s, m)}>
+                Send to {m.name}
+              </button>
+            );
+          })
+        )}
       </td>
     </tr>
   );
@@ -174,12 +207,41 @@ export function App() {
   const [fleet, setFleet] = useState<Fleet | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Handoffs started here, by the session they move, and the last outcome.
+  const [sending, setSending] = useState<Record<string, Handoff>>({});
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const send = async (s: Session, to: Machine) => {
+    const key = `${s.machine_id}/${s.id}`;
+    const stub: Handoff = { id: "", state: "running", steps: [], error: "", from: s.machine_name, to: to.name, session: s.id, task: s.task_id, worktree: "" };
+    setNotice(null);
+    setSending((m) => ({ ...m, [key]: stub }));
+    const finish = (ok: boolean, text: string) => {
+      setSending((m) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)));
+      setNotice({ ok, text });
+    };
+    try {
+      const { id } = await post<{ id: string }>("/v1/send", { session: s.id, to: to.id });
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 700));
+        // The record arrives by sync when another machine runs the handoff.
+        const h = await get<Handoff>(`/v1/handoffs/${id}`).catch(() => null);
+        if (!h) continue;
+        if (h.state === "done") return finish(true, `Sent to ${h.to}. The new session is working in ${h.worktree}.`);
+        if (h.state === "failed") return finish(false, `Sending to ${h.to} failed and the work stays on ${h.from}: ${h.error}`);
+        setSending((m) => ({ ...m, [key]: h }));
+      }
+    } catch (e) {
+      finish(false, `Can't send to ${to.name}: ${message(e)}`);
+    }
+  };
+
   useEffect(() => {
     let live = true;
     const tick = () =>
-      fetchFleet()
+      get<Fleet>("/v1/fleet")
         .then((f) => live && (setFleet(f), setError(null)))
-        .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
+        .catch((e) => live && setError(message(e)));
     tick();
     const timer = setInterval(tick, 1000);
     return () => {
@@ -232,6 +294,15 @@ export function App() {
         </p>
       )}
 
+      {notice && (
+        <p className={notice.ok ? "notice" : "banner"} role="status">
+          <span aria-hidden="true">{notice.ok ? "✓" : "✕"}</span> {notice.text}
+          <button className="quiet" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </p>
+      )}
+
       {fleet && machines.length === 0 && !error && (
         <section className="card onboarding">
           <h2>This machine isn't in a fleet yet</h2>
@@ -262,13 +333,24 @@ export function App() {
                       <th>Machine</th>
                       <th>Agent</th>
                       <th>Repository</th>
+                      <th>Task</th>
                       <th className="num">Last active</th>
                       <th>Doing</th>
+                      <th>
+                        <span className="visually-hidden">Send to another machine</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {sessions.map((s) => (
-                      <SessionRow key={`${s.machine_id}/${s.id}`} s={s} now={fleet!.now_ms} />
+                      <SessionRow
+                        key={`${s.machine_id}/${s.id}`}
+                        s={s}
+                        now={fleet!.now_ms}
+                        targets={machines.filter((m) => m.id !== s.machine_id)}
+                        sending={sending[`${s.machine_id}/${s.id}`]}
+                        onSend={send}
+                      />
                     ))}
                   </tbody>
                 </table>

@@ -5861,6 +5861,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wh-desktop"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "wh-client",
+]
+
+[[package]]
 name = "wh-eventlog"
 version = "0.1.0"
 dependencies = [
@@ -5900,11 +5908,23 @@ dependencies = [
 name = "wheelhouse-control"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tauri",
  "tauri-build",
  "tokio",
  "wh-client",
  "wh-core",
+ "wh-desktop",
+]
+
+[[package]]
+name = "wheelhouse-tasks"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "wh-desktop",
 ]
 
 [[package]]

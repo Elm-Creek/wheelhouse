@@ -6,16 +6,11 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
 use wh_client::Client;
-use wh_core::api::{FleetView, Status};
+use wh_core::api::FleetView;
 
 #[tauri::command]
-async fn fleet() -> Result<FleetView, String> {
-    Client::local().fleet().await.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn status() -> Result<Status, String> {
-    Client::local().status().await.map_err(|e| e.to_string())
+async fn daemon(method: String, path: String, body: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    wh_desktop::daemon(method, path, body).await
 }
 
 /// One line for the tray: machines up and sessions waiting on the human.
@@ -72,7 +67,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![fleet, status])
+        .invoke_handler(tauri::generate_handler![daemon])
         .run(tauri::generate_context!())
         .expect("error while running Wheelhouse Control");
 }

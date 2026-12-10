@@ -1,12 +1,15 @@
 {
-  "name": "wheelhouse-control",
+  "name": "wheelhouse-apps",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "dev:control": "cd control && vite",
+    "dev:tasks": "cd tasks && vite",
+    "build:control": "cd control && tsc --noEmit && vite build",
+    "build:tasks": "cd tasks && tsc --noEmit && vite build",
+    "app:control": "cd control && tauri build",
+    "app:tasks": "cd tasks && tauri build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

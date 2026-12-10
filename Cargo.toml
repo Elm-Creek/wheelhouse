@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "apps/control/src-tauri"]
+members = ["crates/*", "apps/control/src-tauri", "apps/tasks/src-tauri"]
 # The desktop app is heavy to build; plain `cargo build` and `cargo test` skip it.
 default-members = ["crates/*"]
 

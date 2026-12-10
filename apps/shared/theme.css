@@ -419,3 +419,102 @@ tr.row-waiting td:first-child {
     transition: none;
   }
 }
+
+/* ---- controls ---- */
+
+button,
+select,
+input,
+textarea {
+  font: inherit;
+  color: var(--paper);
+}
+
+button {
+  background: var(--navy);
+  border: 1px solid var(--fog);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--paper);
+}
+
+button:disabled {
+  color: var(--fog);
+  border-color: var(--navy-line);
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--sea);
+  border-color: var(--sea-bright);
+  font-weight: 600;
+}
+
+button.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fog);
+  text-decoration: underline;
+}
+
+button.danger {
+  border-color: var(--red);
+}
+
+:focus-visible {
+  outline: 2px solid var(--sea-bright);
+  outline-offset: 2px;
+}
+
+input,
+textarea,
+select {
+  background: var(--navy);
+  border: 1px solid var(--navy-line);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+textarea {
+  resize: vertical;
+  min-height: 72px;
+}
+
+label {
+  display: grid;
+  gap: 4px;
+  color: var(--fog);
+  font-size: 12px;
+}
+
+.notice {
+  border: 1px solid var(--green);
+  border-radius: 8px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--green) 10%, var(--navy));
+}
+
+.notice > span {
+  color: var(--green);
+  font-weight: 700;
+  margin-right: 6px;
+}
+
+.notice button,
+.banner button {
+  margin-left: 10px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
