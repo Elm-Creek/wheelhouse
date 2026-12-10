@@ -44,6 +44,15 @@ pub struct Heartbeat {
     pub addrs: Vec<String>,
     pub tags: Vec<String>,
     pub session_adapter: String,
+    /// Agent programs installed here, such as "claude-code" and "codex".
+    #[serde(default)]
+    pub agents: Vec<String>,
+    /// Outside trackers this machine holds a credential for.
+    #[serde(default)]
+    pub providers: Vec<String>,
+    /// Which apps are installed: "tasks", "control".
+    #[serde(default)]
+    pub apps: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -78,6 +87,11 @@ pub struct SessionView {
     pub session: Session,
     pub machine_id: String,
     pub machine_name: String,
+    /// The task this session holds, if any.
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub task_title: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -97,6 +111,12 @@ pub struct MachineView {
     pub version: String,
     pub addrs: Vec<String>,
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub agents: Vec<String>,
+    #[serde(default)]
+    pub providers: Vec<String>,
+    #[serde(default)]
+    pub session_adapter: String,
     pub metrics: Option<Metrics>,
     pub day: Vec<Rollup>,
     pub session_counts: BTreeMap<String, u32>,
@@ -147,4 +167,128 @@ pub struct PairCode {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ApiError {
     pub error: String,
+}
+
+// ---- tasks ----
+
+pub const TASK_STATUSES: [&str; 7] = ["backlog", "ready", "claimed", "in_progress", "needs_review", "done", "failed"];
+
+/// A pointer from a task to a ticket or error in an outside system.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct TaskLink {
+    /// "github", "linear", "jira", "gitlab", "sentry", or "url".
+    pub provider: String,
+    /// The provider's own id for the item, such as "owner/repo#12" or "ENG-431".
+    #[serde(default)]
+    pub reference: String,
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub assignee: String,
+    /// When the outside item last changed, as the provider reports it.
+    #[serde(default)]
+    pub updated: String,
+    /// When this snapshot was taken.
+    #[serde(default)]
+    pub fetched_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TaskComment {
+    pub by: String,
+    pub machine: String,
+    pub ts_ms: u64,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct TaskOwner {
+    /// "session" or "human".
+    pub kind: String,
+    /// For a session: its id, or the id of the terminal block it runs in.
+    #[serde(default)]
+    pub session: String,
+    #[serde(default)]
+    pub agent: String,
+    pub machine: String,
+    /// Id of the event that gave this owner the task.
+    pub claim: String,
+    pub since_ms: u64,
+}
+
+/// A claim that arrived after another had already won.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LostClaim {
+    pub session: String,
+    pub machine: String,
+    pub ts_ms: u64,
+    pub won_by: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub repo: String,
+    pub status: String,
+    /// 0 urgent, 1 high, 2 normal, 3 low.
+    pub priority: u8,
+    /// Role tags a machine must have to take this task.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub parent: String,
+    pub owner: Option<TaskOwner>,
+    /// The machine that last worked on it, kept after release or completion.
+    #[serde(default)]
+    pub machine: String,
+    #[serde(default)]
+    pub sessions: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<TaskLink>,
+    #[serde(default)]
+    pub comments: Vec<TaskComment>,
+    #[serde(default)]
+    pub lost_claims: Vec<LostClaim>,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub handoff_note: String,
+    /// Picked up by another machine without asking if its owner goes dark.
+    #[serde(default)]
+    pub auto_reassign: bool,
+    pub created_by: String,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    /// Set by the daemon when serving: an outside ticket is closed while the task is still open.
+    #[serde(default)]
+    pub mismatch: String,
+}
+
+/// Progress of one "Send to": moving a session, and its task, to another machine.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Handoff {
+    pub id: String,
+    /// "running", "done", or "failed".
+    pub state: String,
+    pub steps: Vec<String>,
+    #[serde(default)]
+    pub error: String,
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub session: String,
+    #[serde(default)]
+    pub task: String,
+    #[serde(default)]
+    pub new_session: String,
+    #[serde(default)]
+    pub worktree: String,
+    pub started_ms: u64,
 }

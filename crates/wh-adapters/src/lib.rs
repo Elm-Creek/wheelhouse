@@ -4,6 +4,7 @@
 //! are kept (the system keychain), and the machine's own vital signs.
 
 pub mod keystore;
+pub mod links;
 pub mod metrics;
 pub mod network;
 pub mod sessions;

@@ -2,7 +2,8 @@
 //! owning user can open.
 
 use crate::{ApiErr, Daemon};
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -28,6 +29,20 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/log/verify", get(verify))
         .route("/v1/machine/tags", post(tags))
         .route("/v1/machines/remove", post(remove))
+        .route("/v1/tasks", get(task_list).post(task_create))
+        .route("/v1/tasks/{id}", get(task_get).delete(task_delete))
+        .route("/v1/tasks/{id}/claim", post(task_claim))
+        .route("/v1/tasks/{id}/update", post(task_update))
+        .route("/v1/tasks/{id}/comment", post(task_comment))
+        .route("/v1/tasks/{id}/release", post(task_release))
+        .route("/v1/tasks/{id}/complete", post(task_complete))
+        .route("/v1/tasks/{id}/links", post(task_link_add))
+        .route("/v1/tasks/{id}/links/fetch", post(task_link_fetch))
+        .route("/v1/send", post(send))
+        .route("/v1/handoffs", get(handoffs))
+        .route("/v1/handoffs/{id}", get(handoff))
+        .route("/v1/handoff/note", post(handoff_note))
+        .route("/v1/providers/{name}", post(provider_set))
         .with_state(d)
 }
 
@@ -156,4 +171,110 @@ async fn remove(State(d): State<Arc<Daemon>>, Json(req): Json<Remove>) -> Res<Va
     d.append(Author::human(), wh_sync::KIND_MACHINE_REMOVED, &wh_sync::MachineRemoved { machine: target.id.clone(), final_seq })?;
     d.store.state_forget(&target.id)?;
     Ok(Json(json!({"removed": target.name, "id": target.id, "final_seq": final_seq})))
+}
+
+// ---- tasks ----
+
+use crate::tasks::{Caller, Filter, NewTask};
+use wh_core::api::{Handoff, Task};
+
+/// The client says who is asking. An agent's tools and CLI fill these in;
+/// without them the caller is the human.
+fn caller(h: &HeaderMap) -> Caller {
+    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    match get("x-wh-session") {
+        s if s.is_empty() => Caller::human(),
+        s => Caller::session(&s, &get("x-wh-agent")),
+    }
+}
+
+fn user<T>(r: anyhow::Result<T>) -> Result<Json<T>, ApiErr> {
+    r.map(Json).map_err(|e| bad(format!("{e:#}")))
+}
+
+async fn task_list(State(d): State<Arc<Daemon>>, h: HeaderMap, Query(f): Query<Filter>) -> Res<Vec<Task>> {
+    user(d.tasks(&caller(&h), &f))
+}
+
+async fn task_get(State(d): State<Arc<Daemon>>, Path(id): Path<String>) -> Res<Task> {
+    let t = d.task(&id).map_err(|e| bad(e.to_string()))?;
+    d.refresh_links(&t);
+    Ok(Json(t))
+}
+
+async fn task_create(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(req): Json<NewTask>) -> Res<Task> {
+    user(d.task_create(&caller(&h), req).await)
+}
+
+async fn task_claim(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>) -> Res<Task> {
+    user(d.task_claim(&caller(&h), &id).await)
+}
+
+async fn task_update(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(f): Json<wh_tasks::Fields>) -> Res<Task> {
+    user(d.task_update(&caller(&h), &id, f))
+}
+
+#[derive(Deserialize)]
+struct Body {
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    failed: bool,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    secret: String,
+}
+
+async fn task_comment(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(b): Json<Body>) -> Res<Task> {
+    user(d.task_comment(&caller(&h), &id, &b.body))
+}
+
+async fn task_release(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>) -> Res<Task> {
+    user(d.task_release(&caller(&h), &id))
+}
+
+async fn task_complete(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(b): Json<Body>) -> Res<Task> {
+    user(d.task_complete(&caller(&h), &id, &b.summary, b.failed).await)
+}
+
+async fn task_delete(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>) -> Res<Value> {
+    user(d.task_delete(&caller(&h), &id).map(|_| json!({"deleted": id})))
+}
+
+async fn task_link_add(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(b): Json<Body>) -> Res<Task> {
+    user(d.task_link_add(&caller(&h), &id, b.url.as_deref().unwrap_or("")).await)
+}
+
+async fn task_link_fetch(State(d): State<Arc<Daemon>>, Path(id): Path<String>, Json(b): Json<Body>) -> Res<Value> {
+    user(d.task_link_fetch(&id, b.url.as_deref()).await.map(|text| json!({"text": text})))
+}
+
+async fn send(State(d): State<Arc<Daemon>>, Json(req): Json<crate::handoff::SendRequest>) -> Res<Value> {
+    user(d.send(req).await.map(|id| json!({"id": id})))
+}
+
+async fn handoffs(State(d): State<Arc<Daemon>>) -> Res<Vec<Handoff>> {
+    user(d.handoffs())
+}
+
+async fn handoff(State(d): State<Arc<Daemon>>, Path(id): Path<String>) -> Res<Handoff> {
+    user(d.handoff(&id))
+}
+
+async fn handoff_note(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<Body>) -> Res<Value> {
+    let c = caller(&h);
+    let Some(session) = c.session else { return Err(bad("a handoff note comes from an agent session")) };
+    user(d.handoff_note(&session, &b.note).map(|_| json!({"ok": true})))
+}
+
+async fn provider_set(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(name): Path<String>, Json(b): Json<Body>) -> Res<Value> {
+    if caller(&h).session.is_some() {
+        return Err(bad("only the human stores credentials"));
+    }
+    user(d.provider_set(&name, &b.secret).map(|_| json!({"provider": name})))
 }

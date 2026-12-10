@@ -16,6 +16,12 @@ pub struct Timing {
     pub late_after: Duration,
     /// A peer whose last heartbeat is older than this is offline.
     pub offline_after: Duration,
+    /// How long a claim stands without its owner's machine renewing it.
+    pub lease: Duration,
+    /// How often leases are renewed and other machines' leases are checked.
+    pub lease_check: Duration,
+    /// How long "Send to" waits for the agent to write its handoff note.
+    pub note_wait: Duration,
 }
 
 impl Default for Timing {
@@ -28,6 +34,9 @@ impl Default for Timing {
             rollup: Duration::from_secs(300),
             late_after: Duration::from_secs(20),
             offline_after: Duration::from_secs(120),
+            lease: Duration::from_millis(wh_tasks::LEASE_MS),
+            lease_check: Duration::from_secs(30),
+            note_wait: Duration::from_secs(180),
         }
     }
 }
@@ -47,6 +56,15 @@ pub struct Config {
     pub sessions: String,
     /// "tailscale" or "fixed".
     pub network: String,
+    /// Where repositories live on this machine. Handoffs look here for a
+    /// clone and put their worktrees under `.worktrees` inside it.
+    pub repos_dir: PathBuf,
+    /// Installed apps: "tasks", "control". Decides which tools agents see.
+    pub apps: Vec<String>,
+    /// Agent programs to report as installed. Default: look for them.
+    pub agents: Option<Vec<String>>,
+    /// Repositories whose finished tasks post a comment on their outside ticket.
+    pub writeback: Vec<String>,
     pub timing: Timing,
 }
 
@@ -59,6 +77,10 @@ struct FileConfig {
     keystore: Option<String>,
     sessions: Option<String>,
     network: Option<String>,
+    repos_dir: Option<PathBuf>,
+    apps: Option<Vec<String>>,
+    agents: Option<Vec<String>>,
+    writeback: Option<Vec<String>>,
 }
 
 impl Config {
@@ -71,6 +93,10 @@ impl Config {
             keystore: wh_adapters::keystore::default_kind().to_string(),
             sessions: "rex".into(),
             network: "tailscale".into(),
+            repos_dir: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Code"),
+            apps: vec!["tasks".into(), "control".into()],
+            agents: None,
+            writeback: vec![],
             timing: Timing::default(),
         }
     }
@@ -87,6 +113,10 @@ impl Config {
             cfg.keystore = f.keystore.unwrap_or(cfg.keystore);
             cfg.sessions = f.sessions.unwrap_or(cfg.sessions);
             cfg.network = f.network.unwrap_or(cfg.network);
+            cfg.repos_dir = f.repos_dir.unwrap_or(cfg.repos_dir);
+            cfg.apps = f.apps.unwrap_or(cfg.apps);
+            cfg.agents = f.agents.or(cfg.agents);
+            cfg.writeback = f.writeback.unwrap_or(cfg.writeback);
         }
         Ok(cfg)
     }

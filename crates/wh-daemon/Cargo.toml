@@ -21,3 +21,4 @@ wh-adapters = { version = "0.1.0", path = "../wh-adapters" }
 wh-core = { version = "0.1.0", path = "../wh-core" }
 wh-eventlog = { version = "0.1.0", path = "../wh-eventlog" }
 wh-sync = { version = "0.1.0", path = "../wh-sync" }
+wh-tasks = { version = "0.1.0", path = "../wh-tasks" }

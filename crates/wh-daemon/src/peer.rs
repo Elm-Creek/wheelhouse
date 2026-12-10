@@ -24,6 +24,10 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/peer/v1/pair", post(pair))
         .route("/peer/v1/sync", post(sync))
         .route("/peer/v1/push", post(push))
+        .route("/peer/v1/send", post(send))
+        .route("/peer/v1/handoff/prepare", post(handoff_prepare))
+        // A handoff carries a repository's missing history in one request.
+        .route("/peer/v1/handoff/receive", post(handoff_receive).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(d)
 }
@@ -60,6 +64,31 @@ fn member(d: &Daemon, headers: &HeaderMap, path: &str, body: &[u8], fleet_id: &s
         return Err(ApiErr(StatusCode::SERVICE_UNAVAILABLE, "blocked".into()));
     }
     Ok(from)
+}
+
+/// A signed request from a current member, for calls that carry no fleet id.
+fn fellow(d: &Daemon, headers: &HeaderMap, path: &str, body: &[u8]) -> Result<String, ApiErr> {
+    let fleet = d.members().map(|m| m.fleet_id).unwrap_or_default();
+    member(d, headers, path, body, &fleet)
+}
+
+/// Another daemon relays the human's "Send to" for a session that lives here.
+async fn send(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/send", &body)?;
+    let req: crate::handoff::SendRequest = serde_json::from_slice(&body)?;
+    let id = d.send(req).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(serde_json::json!({"id": id})))
+}
+
+async fn handoff_prepare(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<crate::handoff::Prepared>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/handoff/prepare", &body)?;
+    Ok(Json(d.handoff_prepare(serde_json::from_slice(&body)?).await?))
+}
+
+async fn handoff_receive(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<crate::handoff::Received>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/handoff/receive", &body)?;
+    let got = d.handoff_receive(&body).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(got))
 }
 
 async fn hello(State(d): State<Arc<Daemon>>) -> Json<Hello> {
@@ -147,7 +176,32 @@ async fn pair(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> 
 // ---- client side ----
 
 async fn call<B: Serialize, T: DeserializeOwned>(d: &Daemon, addr: &str, path: &str, body: &B) -> Result<T> {
-    let bytes = serde_json::to_vec(body)?;
+    call_raw(d, addr, path, serde_json::to_vec(body)?, std::time::Duration::from_secs(20)).await
+}
+
+/// Call a member machine by id, trying each address known for it.
+pub(crate) async fn call_machine<B: Serialize, T: DeserializeOwned>(d: &Daemon, machine: &str, path: &str, body: &B) -> Result<T> {
+    call_machine_raw(d, machine, path, serde_json::to_vec(body)?, std::time::Duration::from_secs(30)).await
+}
+
+pub(crate) async fn call_machine_raw<T: DeserializeOwned>(d: &Daemon, machine: &str, path: &str, body: Vec<u8>, limit: std::time::Duration) -> Result<T> {
+    if d.is_blocked(machine) {
+        bail!("cannot reach that machine");
+    }
+    let addrs = candidates(d, machine);
+    let mut last = anyhow::anyhow!("no known address for that machine");
+    for addr in addrs {
+        match call_raw(d, &addr, path, body.clone(), limit).await {
+            Ok(v) => return Ok(v),
+            // An answer from the machine is final; only a failure to reach it tries the next address.
+            Err(e) if e.to_string().contains(" answered ") => return Err(e),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+async fn call_raw<T: DeserializeOwned>(d: &Daemon, addr: &str, path: &str, bytes: Vec<u8>, limit: std::time::Duration) -> Result<T> {
     let ts = wh_core::now_ms().to_string();
     let sig = d.key.sign(&message("POST", path, &ts, &bytes));
     let resp = d
@@ -157,6 +211,7 @@ async fn call<B: Serialize, T: DeserializeOwned>(d: &Daemon, addr: &str, path: &
         .header("x-wh-machine", &d.id)
         .header("x-wh-time", &ts)
         .header("x-wh-sig", sig)
+        .timeout(limit)
         .body(bytes)
         .send()
         .await?;

@@ -5,6 +5,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use wh_core::api::Session;
@@ -14,6 +15,13 @@ pub trait SessionAdapter: Send + Sync {
     fn name(&self) -> &'static str;
     /// Every agent session on this machine right now.
     async fn list(&self) -> Result<Vec<Session>>;
+    /// Type a line into a session and press Enter, as the human would.
+    async fn send(&self, session: &str, text: &str) -> Result<()>;
+    /// Start a program in a new terminal in `cwd`. Returns the id of the
+    /// terminal, which is also the prefix of the session id that appears in it.
+    async fn start(&self, cwd: &Path, argv: &[String], label: &str) -> Result<String>;
+    /// Ask the agent in a session to exit. The terminal may stay open.
+    async fn stop(&self, session: &str) -> Result<()>;
 }
 
 /// No session layer: the machine reports metrics only.
@@ -27,11 +35,26 @@ impl SessionAdapter for NoSessions {
     async fn list(&self) -> Result<Vec<Session>> {
         Ok(vec![])
     }
+    async fn send(&self, _: &str, _: &str) -> Result<()> {
+        anyhow::bail!("this machine has no session layer")
+    }
+    async fn start(&self, _: &Path, _: &[String], _: &str) -> Result<String> {
+        anyhow::bail!("this machine has no session layer, so it cannot start an agent")
+    }
+    async fn stop(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
 }
 
-/// Fixed list supplied by a test.
+/// A session layer for tests: a list the test sets, and a record of what
+/// the daemon asked it to do.
 #[derive(Default)]
-pub struct FakeSessions(pub Mutex<Vec<Session>>);
+pub struct FakeSessions {
+    pub list: Mutex<Vec<Session>>,
+    pub sent: Mutex<Vec<(String, String)>>,
+    pub started: Mutex<Vec<(std::path::PathBuf, Vec<String>)>>,
+    pub stopped: Mutex<Vec<String>>,
+}
 
 #[async_trait]
 impl SessionAdapter for FakeSessions {
@@ -39,7 +62,24 @@ impl SessionAdapter for FakeSessions {
         "fake"
     }
     async fn list(&self) -> Result<Vec<Session>> {
-        Ok(self.0.lock().unwrap().clone())
+        Ok(self.list.lock().unwrap().clone())
+    }
+    async fn send(&self, session: &str, text: &str) -> Result<()> {
+        self.sent.lock().unwrap().push((session.to_string(), text.to_string()));
+        Ok(())
+    }
+    async fn start(&self, cwd: &Path, argv: &[String], _: &str) -> Result<String> {
+        let mut started = self.started.lock().unwrap();
+        started.push((cwd.to_path_buf(), argv.to_vec()));
+        let block = format!("block:fake-{}", started.len());
+        // The new agent shows up in the list, as it would in a real terminal.
+        self.list.lock().unwrap().push(Session { id: format!("{block}#1"), agent: agent_type(&argv[0]).unwrap_or("agent").into(), state: "working".into(), cwd: cwd.display().to_string(), ..Default::default() });
+        Ok(block)
+    }
+    async fn stop(&self, session: &str) -> Result<()> {
+        self.stopped.lock().unwrap().push(session.to_string());
+        self.list.lock().unwrap().retain(|s| s.id != session);
+        Ok(())
     }
 }
 
@@ -229,6 +269,50 @@ impl SessionAdapter for Rex {
         }
         let found = futures::future::join_all(blocks.iter().map(|b| self.inspect(b))).await;
         Ok(found.into_iter().flatten().collect())
+    }
+
+    async fn send(&self, session: &str, text: &str) -> Result<()> {
+        let block = block_of(session);
+        // One line: a newline inside the text would submit it early.
+        let line = text.replace(['\n', '\r'], " ");
+        crate::run(&self.bin, &["--autostart=false", "send", "-b", block, &line], CALL).await?;
+        // Give the program a moment to take the paste before Enter.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        crate::run(&self.bin, &["--autostart=false", "send-key", "-b", block, "enter"], CALL).await?;
+        Ok(())
+    }
+
+    async fn start(&self, cwd: &Path, argv: &[String], label: &str) -> Result<String> {
+        let cwd = cwd.to_string_lossy();
+        let have_session = crate::run(&self.bin, &["ls", "-q"], CALL).await.map(|o| !o.trim().is_empty()).unwrap_or(false);
+        let mut args: Vec<&str> = if have_session {
+            vec!["run", "--focus=false", "--keep-open", "--cwd", &cwd, "--label", label, "--json", "--"]
+        } else {
+            // A machine nobody is sitting at may have no session yet.
+            vec!["new", "wheelhouse", "--keep-open", "--cwd", &cwd, "--json", "--"]
+        };
+        args.extend(argv.iter().map(|a| a.as_str()));
+        let out = crate::run(&self.bin, &args, Duration::from_secs(20)).await?;
+        let v: serde_json::Value = serde_json::from_str(&out).map_err(|e| anyhow::anyhow!("unexpected answer from rex: {e}"))?;
+        find_block_id(&v).ok_or_else(|| anyhow::anyhow!("rex started the program but did not say in which terminal"))
+    }
+
+    async fn stop(&self, session: &str) -> Result<()> {
+        self.send(session, "/exit").await
+    }
+}
+
+fn block_of(session: &str) -> &str {
+    session.split('#').next().unwrap_or(session)
+}
+
+/// The first "block:…" id anywhere in a JSON answer.
+fn find_block_id(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) if s.starts_with("block:") => Some(s.clone()),
+        serde_json::Value::Array(a) => a.iter().find_map(find_block_id),
+        serde_json::Value::Object(o) => o.get("block_id").and_then(find_block_id).or_else(|| o.values().find_map(find_block_id)),
+        _ => None,
     }
 }
 

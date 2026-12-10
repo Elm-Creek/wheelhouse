@@ -42,6 +42,7 @@ pub(crate) fn fleet(d: &Daemon) -> Result<FleetView> {
         state.insert((e.origin.clone(), e.key.clone()), (e, received));
     }
     let vector = d.store.vector()?;
+    let board = d.board()?;
     let t = &d.cfg.timing;
     let mut machines = Vec::new();
     let mut sessions = Vec::new();
@@ -77,7 +78,14 @@ pub(crate) fn fleet(d: &Daemon) -> Result<FleetView> {
             let list: Vec<Session> = get("sessions").and_then(|(e, _)| e.value_as().ok()).unwrap_or_default();
             for s in list {
                 *counts.entry(s.state.clone()).or_default() += 1;
-                sessions.push(SessionView { session: s, machine_id: id.clone(), machine_name: name.clone() });
+                let task = board.tasks.values().find(|t| t.owner.as_ref().is_some_and(|o| o.kind == "session" && o.machine == *id && wh_tasks::same_session(&s.id, &o.session)));
+                sessions.push(SessionView {
+                    task_id: task.map(|t| t.id.clone()).unwrap_or_default(),
+                    task_title: task.map(|t| t.title.clone()).unwrap_or_default(),
+                    session: s,
+                    machine_id: id.clone(),
+                    machine_name: name.clone(),
+                });
             }
         }
         let hb = hb.unwrap_or_default();
@@ -94,6 +102,9 @@ pub(crate) fn fleet(d: &Daemon) -> Result<FleetView> {
             version: hb.version,
             addrs: if hb.addrs.is_empty() { m.addrs.clone() } else { hb.addrs },
             tags: hb.tags,
+            agents: hb.agents,
+            providers: hb.providers,
+            session_adapter: hb.session_adapter,
             metrics: if status == "offline" { None } else { metrics },
             day: get("day").and_then(|(e, _)| e.value_as::<Vec<Rollup>>().ok()).unwrap_or_default(),
             session_counts: counts,

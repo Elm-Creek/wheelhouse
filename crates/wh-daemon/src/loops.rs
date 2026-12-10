@@ -22,6 +22,9 @@ pub(crate) async fn heartbeat(d: Arc<Daemon>) {
                 addrs: d.addrs(),
                 tags: d.tags(),
                 session_adapter: d.sessions.name().to_string(),
+                agents: d.agents.keys().cloned().collect(),
+                providers: d.providers.lock().unwrap().clone(),
+                apps: d.cfg.apps.clone(),
             };
             if let Err(e) = d.publish("hb", &hb) {
                 tracing::warn!("heartbeat: {e}");
@@ -117,6 +120,7 @@ pub(crate) async fn sessions(d: Arc<Daemon>) {
                 s.last_activity_ms = prev.get(&s.id).map(|p| p.last_activity_ms).filter(|t| *t > 0).unwrap_or(s.started_ms);
             }
         }
+        *d.sessions_now.lock().unwrap() = list.clone();
         let now: BTreeMap<String, Session> = list.iter().map(|s| (s.id.clone(), s.clone())).collect();
         let step = async {
             let changes = diff(&prev, &now);
@@ -160,6 +164,76 @@ pub(crate) async fn sync(d: Arc<Daemon>) {
         .await;
         // Local changes arrive in bursts; one round carries them all.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// Which outside trackers this machine holds credentials for. Checked
+/// rarely: it runs `gh` and reads the keystore.
+pub(crate) async fn providers(d: Arc<Daemon>) {
+    loop {
+        let links = wh_adapters::links::Links { keystore: d.keystore.as_ref(), http: d.http.clone() };
+        let found = links.available().await;
+        *d.providers.lock().unwrap() = found;
+        tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+    }
+}
+
+fn pid_alive(session: &str) -> bool {
+    let Some(pid) = session.strip_prefix("pid:") else { return false };
+    std::process::Command::new("/bin/kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// Renew the leases of claims held on this machine, give back claims whose
+/// session is gone, and declare other machines' claims lapsed when their
+/// leases run out.
+pub(crate) async fn leases(d: Arc<Daemon>) {
+    // Claim -> consecutive checks in which its session was not found.
+    let mut gone: std::collections::HashMap<String, u32> = Default::default();
+    loop {
+        tokio::time::sleep(d.cfg.timing.lease_check).await;
+        if !d.initialized() {
+            continue;
+        }
+        let mut step = || -> anyhow::Result<()> {
+            let board = d.board()?;
+            let sessions = d.sessions_now.lock().unwrap().clone();
+            let now = wh_core::now_ms();
+            let lease = d.cfg.timing.lease.as_millis() as u64;
+            let state = d.store.state_all()?;
+            let mut mine: BTreeMap<String, String> = BTreeMap::new();
+            for task in board.tasks.values() {
+                let Some(o) = task.owner.as_ref().filter(|o| o.kind == "session") else { continue };
+                if o.machine == d.id {
+                    let alive = sessions.iter().any(|s| wh_tasks::same_session(&s.id, &o.session)) || pid_alive(&o.session);
+                    // A session just handed over may not have appeared yet.
+                    let young = now.saturating_sub(o.since_ms) < lease / 4;
+                    let misses = if alive || young { 0 } else { gone.get(&o.claim).copied().unwrap_or(0) + 1 };
+                    if misses >= 2 {
+                        gone.remove(&o.claim);
+                        d.append(Author::daemon(), wh_tasks::RELEASED, &serde_json::json!({"task": task.id, "reason": "its session ended"}))?;
+                    } else {
+                        gone.insert(o.claim.clone(), misses);
+                        mine.insert(task.id.clone(), o.claim.clone());
+                    }
+                } else {
+                    let renewed = state.iter().any(|(e, received)| {
+                        e.origin == o.machine
+                            && e.key == "leases"
+                            && now.saturating_sub(*received) < lease
+                            && e.value_as::<BTreeMap<String, String>>().is_ok_and(|m| m.get(&task.id) == Some(&o.claim))
+                    });
+                    if !renewed && now.saturating_sub(o.since_ms) > lease && d.hears_the_fleet(&o.machine, &state) {
+                        tracing::info!(task = %task.id, "claim lapsed: its machine stopped renewing the lease");
+                        d.append(Author::daemon(), wh_tasks::LAPSED, &wh_tasks::Lapsed { task: task.id.clone(), claim: o.claim.clone() })?;
+                    }
+                }
+            }
+            d.publish("leases", &mine)?;
+            Ok(())
+        };
+        if let Err(e) = step() {
+            tracing::warn!("leases: {e}");
+        }
     }
 }
 

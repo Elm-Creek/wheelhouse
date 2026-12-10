@@ -4,12 +4,15 @@
 //! on the private network for other daemons.
 
 pub mod config;
+mod handoff;
 mod local;
 mod loops;
 mod peer;
+pub mod tasks;
 mod view;
 
 pub use config::{Config, Timing};
+pub use handoff::SendRequest;
 
 use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
@@ -76,6 +79,20 @@ pub struct Daemon {
     pub(crate) good_addr: Mutex<HashMap<String, String>>,
     /// Peers this daemon refuses to talk to. Tests use it to cut the network.
     pub(crate) blocked: Mutex<HashSet<String>>,
+    pub(crate) keystore: Box<dyn keystore::Keystore>,
+    /// The task board, with the event count it was built from.
+    pub(crate) board: Mutex<Option<(u64, Arc<wh_tasks::Board>)>>,
+    /// The session list as of the last look.
+    pub(crate) sessions_now: Mutex<Vec<wh_core::api::Session>>,
+    /// Agent programs found on this machine: type -> program path.
+    pub(crate) agents: HashMap<String, String>,
+    /// Outside trackers this machine can read, refreshed now and then.
+    pub(crate) providers: Mutex<Vec<String>>,
+    /// Handoff notes written by sessions that were asked for one.
+    pub(crate) notes: Mutex<HashMap<String, String>>,
+    pub(crate) note_arrived: Notify,
+    /// This daemon, for jobs that outlive the call that starts them.
+    pub(crate) me: std::sync::Weak<Daemon>,
 }
 
 pub struct Handle {
@@ -102,6 +119,15 @@ impl Handle {
             _ = term.recv() => {}
         }
         self.shutdown().await;
+    }
+}
+
+/// Agent type -> program to run. A configured list is taken at its word.
+fn find_agents(cfg: &Config) -> HashMap<String, String> {
+    const KNOWN: [(&str, &str); 2] = [("claude-code", "claude"), ("codex", "codex")];
+    match &cfg.agents {
+        Some(list) => list.iter().map(|a| (a.clone(), KNOWN.iter().find(|k| k.0 == a).map(|k| k.1).unwrap_or(a).to_string())).collect(),
+        None => KNOWN.iter().filter_map(|(kind, bin)| Some((kind.to_string(), wh_adapters::find_program(bin)?.to_string_lossy().into_owned()))).collect(),
     }
 }
 
@@ -175,7 +201,11 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     }
 
     let name = cfg.name.clone().or(store.meta_get("name")?).unwrap_or_else(host_name);
-    let daemon = Arc::new(Daemon {
+    let agents = find_agents(&cfg);
+    let hardware = wh_adapters::metrics::hardware().await;
+    let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(20)).build()?;
+    let daemon = Arc::new_cyclic(|me| Daemon {
+        me: me.clone(),
         clock: Clock::new(&id),
         id,
         name,
@@ -184,14 +214,21 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
         store,
         members: RwLock::new(None),
         offer: Mutex::new(None),
-        http: reqwest::Client::builder().connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(20)).build()?,
+        http,
         wake: Notify::new(),
-        hardware: wh_adapters::metrics::hardware().await,
+        hardware,
         sessions,
         network,
         keystore_name: ks.name(),
         good_addr: Mutex::new(HashMap::new()),
         blocked: Mutex::new(HashSet::new()),
+        keystore: ks,
+        board: Mutex::new(None),
+        sessions_now: Mutex::new(Vec::new()),
+        agents,
+        providers: Mutex::new(Vec::new()),
+        notes: Mutex::new(HashMap::new()),
+        note_arrived: Notify::new(),
         cfg,
     });
     daemon.reload_members()?;
@@ -214,6 +251,8 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     tasks.push(tokio::spawn(loops::metrics(daemon.clone())));
     tasks.push(tokio::spawn(loops::sessions(daemon.clone())));
     tasks.push(tokio::spawn(loops::sync(daemon.clone())));
+    tasks.push(tokio::spawn(loops::leases(daemon.clone())));
+    tasks.push(tokio::spawn(loops::providers(daemon.clone())));
     Ok(Handle { daemon, tasks })
 }
 
