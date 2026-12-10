@@ -1,0 +1,19 @@
+[package]
+name = "wheelhouse-control"
+description = "Wheelhouse Control: the fleet dashboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "wheelhouse_control_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = "2.8.0"
+
+[dependencies]
+tauri = { version = "2.13.0", features = ["tray-icon"] }
+tokio = { version = "1.54.1", features = ["time"] }
+wh-client = { path = "../../../crates/wh-client" }
+wh-core = { path = "../../../crates/wh-core" }
