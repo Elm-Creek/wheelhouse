@@ -1,0 +1,323 @@
+//! wheelhoused: one per machine. It keeps the local event log, syncs it with
+//! peers, samples the machine, watches agent sessions, and serves two APIs:
+//! a local one on a Unix socket for the CLI and desktop app, and a peer one
+//! on the private network for other daemons.
+
+pub mod config;
+mod local;
+mod loops;
+mod peer;
+mod view;
+
+pub use config::{Config, Timing};
+
+use anyhow::{Context, Result};
+use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+use wh_adapters::keystore;
+use wh_adapters::network::{Fixed, Network, Tailscale};
+use wh_adapters::sessions::{NoSessions, Rex, SessionAdapter};
+use wh_core::{Author, Clock, EphEntry, Event, MachineKey};
+use wh_eventlog::Store;
+use wh_sync::Members;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// An error answer from either API: a status and one plain sentence.
+pub(crate) struct ApiErr(pub axum::http::StatusCode, pub String);
+
+impl axum::response::IntoResponse for ApiErr {
+    fn into_response(self) -> axum::response::Response {
+        (self.0, axum::Json(wh_core::api::ApiError { error: self.1 })).into_response()
+    }
+}
+
+impl<E: Into<anyhow::Error>> From<E> for ApiErr {
+    fn from(e: E) -> Self {
+        ApiErr(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.into().to_string())
+    }
+}
+
+/// Parts a test can replace.
+#[derive(Default)]
+pub struct Overrides {
+    pub sessions: Option<Arc<dyn SessionAdapter>>,
+    pub network: Option<Arc<dyn Network>>,
+}
+
+pub(crate) struct Offer {
+    code: String,
+    expires: Instant,
+    attempts_left: u32,
+}
+
+pub struct Daemon {
+    pub cfg: Config,
+    pub store: Store,
+    pub id: String,
+    pub name: String,
+    /// Address the peer API is bound to.
+    pub listen: SocketAddr,
+    pub(crate) key: MachineKey,
+    pub(crate) clock: Clock,
+    pub(crate) members: RwLock<Option<Members>>,
+    pub(crate) offer: Mutex<Option<Offer>>,
+    pub(crate) http: reqwest::Client,
+    pub(crate) wake: Notify,
+    pub(crate) hardware: String,
+    pub(crate) sessions: Arc<dyn SessionAdapter>,
+    pub(crate) network: Arc<dyn Network>,
+    pub(crate) keystore_name: &'static str,
+    /// The last address that worked for each peer.
+    pub(crate) good_addr: Mutex<HashMap<String, String>>,
+    /// Peers this daemon refuses to talk to. Tests use it to cut the network.
+    pub(crate) blocked: Mutex<HashSet<String>>,
+}
+
+pub struct Handle {
+    pub daemon: Arc<Daemon>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl Handle {
+    pub async fn shutdown(self) {
+        for t in &self.tasks {
+            t.abort();
+        }
+        for t in self.tasks {
+            let _ = t.await;
+        }
+        let _ = std::fs::remove_file(wh_core::paths::socket(&self.daemon.cfg.home));
+    }
+
+    /// Run until the process is told to stop.
+    pub async fn wait(self) {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+        self.shutdown().await;
+    }
+}
+
+fn host_name() -> String {
+    let out = std::process::Command::new("hostname").arg("-s").output().ok();
+    let s = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    if s.is_empty() {
+        "machine".into()
+    } else {
+        s
+    }
+}
+
+pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
+    std::fs::create_dir_all(&cfg.home).with_context(|| format!("creating {}", cfg.home.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cfg.home, std::fs::Permissions::from_mode(0o700))?;
+    }
+
+    let ks = keystore::open(&cfg.keystore, &cfg.home)?;
+    let db_key = keystore::get_or_create(ks.as_ref(), "db-key", || hex::encode(wh_core::random_bytes::<32>())).context("database key")?;
+    let sign_key = keystore::get_or_create(ks.as_ref(), "signing-key", || MachineKey::generate().to_hex()).context("signing key")?;
+    let key = MachineKey::from_hex(&sign_key)?;
+    let id = key.machine_id();
+    let store = Store::open(&wh_core::paths::database(&cfg.home), Some(&db_key))?;
+
+    let network: Arc<dyn Network> = match over.network {
+        Some(n) => n,
+        None if cfg.network == "tailscale" => Arc::new(Tailscale),
+        None => Arc::new(Fixed(std::net::Ipv4Addr::LOCALHOST.into())),
+    };
+    let sessions: Arc<dyn SessionAdapter> = match over.sessions {
+        Some(s) => s,
+        None if cfg.sessions == "rex" => match Rex::detect() {
+            Some(r) => Arc::new(r),
+            None => {
+                tracing::warn!("rex is not installed; this machine will report no sessions");
+                Arc::new(NoSessions)
+            }
+        },
+        None => Arc::new(NoSessions),
+    };
+
+    let want = match cfg.listen {
+        Some(a) => a,
+        None => match network.self_ip().await {
+            Ok(ip) => SocketAddr::new(ip, cfg.port),
+            Err(e) => {
+                tracing::warn!("no private network address ({e}); peers cannot reach this daemon until it restarts with one");
+                SocketAddr::new(std::net::Ipv4Addr::LOCALHOST.into(), cfg.port)
+            }
+        },
+    };
+    let peer_listener = tokio::net::TcpListener::bind(want).await.with_context(|| format!("listening on {want}"))?;
+    let listen = peer_listener.local_addr()?;
+
+    let sock = wh_core::paths::socket(&cfg.home);
+    if sock.exists() {
+        if tokio::net::UnixStream::connect(&sock).await.is_ok() {
+            anyhow::bail!("another wheelhoused is already running for {}", cfg.home.display());
+        }
+        std::fs::remove_file(&sock)?;
+    }
+    let local_listener = tokio::net::UnixListener::bind(&sock).with_context(|| format!("binding {}", sock.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;
+    }
+
+    let name = cfg.name.clone().or(store.meta_get("name")?).unwrap_or_else(host_name);
+    let daemon = Arc::new(Daemon {
+        clock: Clock::new(&id),
+        id,
+        name,
+        listen,
+        key,
+        store,
+        members: RwLock::new(None),
+        offer: Mutex::new(None),
+        http: reqwest::Client::builder().connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(20)).build()?,
+        wake: Notify::new(),
+        hardware: wh_adapters::metrics::hardware().await,
+        sessions,
+        network,
+        keystore_name: ks.name(),
+        good_addr: Mutex::new(HashMap::new()),
+        blocked: Mutex::new(HashSet::new()),
+        cfg,
+    });
+    daemon.reload_members()?;
+    tracing::info!(machine = %&daemon.id[..8], name = %daemon.name, peer_api = %listen, "wheelhoused {VERSION} started");
+
+    let mut tasks = Vec::new();
+    let app = local::router(daemon.clone());
+    tasks.push(tokio::spawn(async move {
+        if let Err(e) = axum::serve(local_listener, app).await {
+            tracing::error!("local API stopped: {e}");
+        }
+    }));
+    let app = peer::router(daemon.clone());
+    tasks.push(tokio::spawn(async move {
+        if let Err(e) = axum::serve(peer_listener, app).await {
+            tracing::error!("peer API stopped: {e}");
+        }
+    }));
+    tasks.push(tokio::spawn(loops::heartbeat(daemon.clone())));
+    tasks.push(tokio::spawn(loops::metrics(daemon.clone())));
+    tasks.push(tokio::spawn(loops::sessions(daemon.clone())));
+    tasks.push(tokio::spawn(loops::sync(daemon.clone())));
+    Ok(Handle { daemon, tasks })
+}
+
+impl Daemon {
+    pub fn members(&self) -> Option<Members> {
+        self.members.read().unwrap().clone()
+    }
+
+    pub fn initialized(&self) -> bool {
+        self.members.read().unwrap().is_some()
+    }
+
+    pub(crate) fn reload_members(&self) -> Result<()> {
+        let m = match self.store.meta_get("fleet")? {
+            Some(fleet) => Some(Members::compute(&self.store, &fleet)?),
+            None => None,
+        };
+        *self.members.write().unwrap() = m;
+        Ok(())
+    }
+
+    /// Addresses other daemons can reach this one on.
+    pub(crate) fn addrs(&self) -> Vec<String> {
+        if self.listen.ip().is_unspecified() {
+            vec![]
+        } else {
+            vec![self.listen.to_string()]
+        }
+    }
+
+    /// Append to this machine's log and wake the sync loop.
+    pub fn append<P: serde::Serialize>(&self, author: Author, kind: &str, payload: &P) -> Result<Event> {
+        let ev = self.store.append(&self.key, &self.clock, author, kind, payload)?;
+        if kind.starts_with("machine.") || kind.starts_with("fleet.") {
+            self.reload_members()?;
+        }
+        self.wake.notify_one();
+        Ok(ev)
+    }
+
+    /// Publish a latest-state entry about this machine.
+    pub(crate) fn publish<P: serde::Serialize>(&self, key: &str, value: &P) -> Result<()> {
+        let e = EphEntry::create(&self.key, &self.clock, key, value)?;
+        self.store.state_put(&e)?;
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    pub(crate) fn tags(&self) -> Vec<String> {
+        self.store.meta_get("tags").ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    /// Create a new fleet with this machine as its first member.
+    pub fn init_fleet(&self, fleet_name: &str) -> Result<()> {
+        if self.initialized() {
+            anyhow::bail!("this machine already belongs to a fleet");
+        }
+        if self.store.head(&self.id)?.is_some() {
+            anyhow::bail!("this machine's log is not empty; it cannot start a new fleet");
+        }
+        self.store.meta_set("fleet", &self.id)?;
+        self.store.meta_set("name", &self.name)?;
+        self.append(
+            Author::human(),
+            wh_sync::KIND_FLEET_CREATED,
+            &wh_sync::FleetCreated { fleet_name: fleet_name.to_string(), machine_name: self.name.clone(), addrs: self.addrs() },
+        )?;
+        Ok(())
+    }
+
+    /// Issue a one-time code that admits one new machine. It replaces any
+    /// earlier code and expires after ten minutes or five wrong guesses.
+    pub fn pair_code(&self) -> Result<wh_core::api::PairCode> {
+        const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        const TTL: Duration = Duration::from_secs(600);
+        if !self.initialized() {
+            anyhow::bail!("this machine is not in a fleet yet; run `wheelhouse init` first");
+        }
+        let chars: String = wh_core::random_bytes::<8>().iter().map(|b| ALPHABET[(b % 32) as usize] as char).collect();
+        let code = format!("{}-{}", &chars[..4], &chars[4..]);
+        *self.offer.lock().unwrap() = Some(Offer { code: code.clone(), expires: Instant::now() + TTL, attempts_left: 5 });
+        Ok(wh_core::api::PairCode { code, expires_in_s: TTL.as_secs(), addrs: self.addrs() })
+    }
+
+    /// Join the fleet of the daemon at `addr`, proving knowledge of its code.
+    pub async fn join(&self, addr: &str, code: &str) -> Result<wh_sync::PairResponse> {
+        peer::join(self, addr, code).await
+    }
+
+    pub fn fleet_view(&self) -> Result<wh_core::api::FleetView> {
+        view::fleet(self)
+    }
+
+    /// Cut or restore contact with a peer. For tests that simulate a partition.
+    pub fn set_blocked(&self, machine: &str, blocked: bool) {
+        let mut b = self.blocked.lock().unwrap();
+        if blocked {
+            b.insert(machine.to_string());
+        } else {
+            b.remove(machine);
+        }
+    }
+
+    pub(crate) fn is_blocked(&self, machine: &str) -> bool {
+        self.blocked.lock().unwrap().contains(machine)
+    }
+}
