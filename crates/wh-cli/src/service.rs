@@ -74,9 +74,18 @@ mod imp {
         // Replace a running copy so an upgrade takes effect.
         let _ = sh(Command::new("/bin/launchctl").args(["bootout", &format!("{domain}/{LABEL}")]));
         std::fs::write(&p, plist)?;
-        let (ok, out) = sh(Command::new("/bin/launchctl").args(["bootstrap", &domain]).arg(&p))?;
-        if !ok {
-            bail!("launchctl could not start the daemon: {out}");
+        // Unloading the old copy takes a moment, and loading fails until it is gone.
+        let mut tries = 0;
+        loop {
+            let (ok, out) = sh(Command::new("/bin/launchctl").args(["bootstrap", &domain]).arg(&p))?;
+            if ok {
+                break;
+            }
+            tries += 1;
+            if tries == 20 {
+                bail!("launchctl could not start the daemon: {out}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
         }
         println!("wheelhoused is installed and will start at login.");
         println!("  program  {}", bin.display());

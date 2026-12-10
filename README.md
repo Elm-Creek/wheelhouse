@@ -38,6 +38,11 @@ wheelhouse join <code>        # on the new machine
 wheelhouse dash               # live dashboard in the terminal
 ```
 
+Upgrading: run `scripts/install.sh` again. On macOS the new daemon is a
+different program as far as the keychain is concerned, so it waits until you
+answer two keychain prompts with "Always Allow" (its database key and its
+signing key). Signing the build with a fixed identity would remove this.
+
 Tasks and handoff:
 
 ```sh
