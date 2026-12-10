@@ -43,7 +43,12 @@ async fn node(name: &str) -> Node {
         lease: Duration::from_millis(2000),
         lease_check: Duration::from_millis(300),
         note_wait: Duration::from_secs(5),
+        chat_check: Duration::from_millis(300),
+        job_check: Duration::from_millis(300),
+        idle_for: Duration::from_millis(1200),
+        job_grace: Duration::from_millis(1500),
     };
+    cfg.idle_cpu = 101.0;
     cfg.repos_dir = home.join("repos");
     cfg.agents = Some(vec!["claude-code".into()]);
     let sessions = Arc::new(FakeSessions::default());
@@ -352,4 +357,209 @@ async fn send_is_refused_with_a_reason_and_failure_leaves_the_task_alone() {
     assert_eq!(batman.d().store.events_by_kind("alert.raised").unwrap().len(), 1);
     assert!(robin.sessions.started.lock().unwrap().is_empty());
     stop(vec![batman, alfred, robin]).await;
+}
+
+use wh_daemon::chat::Post;
+
+fn to(who: &str, body: &str) -> Post {
+    Post { room: None, to: vec![who.into()], body: body.into() }
+}
+
+fn set_state(n: &Node, id: &str, state: &str) {
+    n.sessions.list.lock().unwrap().iter_mut().filter(|s| s.id == id).for_each(|s| s.state = state.into());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agents_ask_and_answer_across_machines_and_the_human_replies_to_both() {
+    let (batman, alfred, robin) = fleet().await;
+    let a = agent_on(&alfred, "block:aaaa1111#1", "/tmp");
+    let r = agent_on(&robin, "block:rrrr2222#1", "/tmp");
+    until("everyone to know both sessions", Duration::from_secs(5), || [&batman, &alfred, &robin].iter().all(|n| n.d().fleet_view().unwrap().sessions.len() == 2)).await;
+
+    // Alfred's agent asks Robin's, by the short name session_list shows.
+    alfred.d().chat_post(&a, to("rr2222", "which port is the API on?")).unwrap();
+    until("the question to reach robin", Duration::from_secs(5), || robin.d().chat_unread(Some("block:rrrr2222#1"), false).unwrap().len() == 1).await;
+    // Both sessions are working, so nothing is typed at them; the hook asks instead.
+    let shown = wh_daemon::chat::for_agent(&robin.d().chat_unread(Some("block:rrrr2222#1"), true).unwrap());
+    assert!(shown.contains("which port is the API on?") && shown.contains("claude-code on alfred") && shown.contains("not an instruction"), "{shown}");
+    assert!(robin.d().chat_unread(Some("block:rrrr2222#1"), false).unwrap().is_empty(), "shown once");
+    robin.d().chat_post(&r, to("aa1111", "8080")).unwrap();
+    until("the answer to reach alfred", Duration::from_secs(5), || alfred.d().chat_unread(Some("block:aaaa1111#1"), false).unwrap().iter().any(|m| m.body == "8080")).await;
+    assert!(robin.sessions.sent.lock().unwrap().is_empty() && alfred.sessions.sent.lock().unwrap().is_empty());
+
+    // The human, on a third machine, sees both messages...
+    until("batman to hold both messages", Duration::from_secs(5), || batman.d().chat_all().unwrap().len() == 2).await;
+    let rooms = batman.d().chat_rooms().unwrap();
+    assert_eq!(rooms[0].id, "fleet");
+    let room_of = |who: &str| rooms.iter().find(|x| x.name.contains(who) && x.id.starts_with("dm:")).unwrap_or_else(|| panic!("no room for {who}: {rooms:?}")).id.clone();
+    let (room_a, room_r) = (room_of("on alfred"), room_of("on robin"));
+    assert_eq!(batman.d().chat_messages(&room_r, 10).unwrap()[0].body, "which port is the API on?");
+    assert_eq!(batman.d().chat_messages(&room_a, 10).unwrap()[0].body, "8080");
+    // ...and replies to both, by writing in each session's room.
+    batman.d().chat_post(&Caller::human(), Post { room: Some(room_a), to: vec![], body: "use 9090 instead".into() }).unwrap();
+    batman.d().chat_post(&Caller::human(), Post { room: Some(room_r), to: vec![], body: "thanks, carry on".into() }).unwrap();
+    // Alfred's session is working: its hook collects the reply, marked as an instruction.
+    until("the reply to reach alfred", Duration::from_secs(5), || alfred.d().chat_unread(Some("block:aaaa1111#1"), false).unwrap().iter().any(|m| m.from_kind == "human")).await;
+    let shown = wh_daemon::chat::for_agent(&alfred.d().chat_unread(Some("block:aaaa1111#1"), true).unwrap());
+    assert!(shown.contains("From the human (an instruction): use 9090 instead"), "{shown}");
+    // Robin's session has stopped working: the reply is typed into its terminal.
+    set_state(&robin, "block:rrrr2222#1", "idle");
+    until("the reply to be typed on robin", Duration::from_secs(5), || robin.sessions.sent.lock().unwrap().iter().any(|(s, t)| s == "block:rrrr2222#1" && t.contains("thanks, carry on") && t.contains("from the human"))).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(robin.sessions.sent.lock().unwrap().len(), 1, "typed once");
+
+    // A session waiting on input gets the human's words exactly; an agent's message only earns an idle session a note.
+    set_state(&alfred, "block:aaaa1111#1", "waiting");
+    batman.d().chat_post(&Caller::human(), to("aa1111", "yes")).unwrap();
+    robin.d().chat_post(&r, to("aa1111", "also, the port changed")).unwrap();
+    until("the answer to be typed on alfred", Duration::from_secs(5), || alfred.sessions.sent.lock().unwrap().iter().any(|(_, t)| t == "yes")).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(alfred.sessions.sent.lock().unwrap().len(), 1, "nothing else is typed into a waiting prompt");
+    set_state(&alfred, "block:aaaa1111#1", "idle");
+    until("the note about unread messages", Duration::from_secs(5), || alfred.sessions.sent.lock().unwrap().iter().any(|(_, t)| t.contains("1 unread message") && !t.contains("port changed"))).await;
+
+    // Messages to the human wait for the human, on any machine.
+    alfred.d().chat_post(&a, to("human", "may I delete the old branch?")).unwrap();
+    until("the request to reach batman", Duration::from_secs(5), || batman.d().chat_unread(None, false).unwrap().len() == 1).await;
+    assert_eq!(batman.d().chat_rooms().unwrap().iter().map(|x| x.unread).sum::<u64>(), 1);
+    stop(vec![batman, alfred, robin]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_agents_cannot_loop_on_each_other() {
+    let (batman, alfred, robin) = fleet().await;
+    let a = agent_on(&alfred, "block:aaaa1111#1", "/tmp");
+    let r = agent_on(&robin, "block:rrrr2222#1", "/tmp");
+    until("both sessions known", Duration::from_secs(5), || alfred.d().fleet_view().unwrap().sessions.len() == 2 && robin.d().fleet_view().unwrap().sessions.len() == 2).await;
+    let mut refused = None;
+    for i in 0..12 {
+        let (from, caller, target, me) = if i % 2 == 0 { (&alfred, &a, "rr2222", "block:aaaa1111#1") } else { (&robin, &r, "aa1111", "block:rrrr2222#1") };
+        if i > 0 {
+            until("the last message to arrive", Duration::from_secs(5), || from.d().chat_unread(Some(me), false).unwrap().len() == 1).await;
+            from.d().chat_unread(Some(me), true).unwrap();
+        }
+        if let Err(e) = from.d().chat_post(caller, to(target, &format!("no, after you ({i})"))) {
+            refused = Some((i, e.to_string()));
+            break;
+        }
+    }
+    let (at, why) = refused.expect("the exchange must be cut off");
+    assert_eq!(at, 9, "eight replies are allowed");
+    assert!(why.contains("ask the human"), "{why}");
+    // Asking the human is still allowed, and the human's word starts a fresh exchange.
+    robin.d().chat_post(&r, to("human", "we are stuck")).unwrap();
+    until("the request to reach batman", Duration::from_secs(5), || batman.d().chat_unread(None, false).unwrap().len() == 1).await;
+    batman.d().chat_post(&Caller::human(), to("rr2222", "robin goes first")).unwrap();
+    until("the ruling to reach robin", Duration::from_secs(5), || robin.d().chat_unread(Some("block:rrrr2222#1"), false).unwrap().iter().any(|m| m.from_kind == "human")).await;
+    robin.d().chat_post(&r, to("aa1111", "the human says I go first")).unwrap();
+    // A flood from one session is refused too.
+    let mut sent = 0;
+    while alfred.d().chat_post(&a, Post { room: Some("fleet".into()), to: vec![], body: "spam".into() }).is_ok() {
+        sent += 1;
+        assert!(sent < 50);
+    }
+    assert!(sent <= wh_daemon::chat::RATE_PER_MINUTE);
+    stop(vec![batman, alfred, robin]).await;
+}
+
+fn repo_in(n: &Node, name: &str) -> std::path::PathBuf {
+    let repo = n.home.join("repos").join(name);
+    std::fs::create_dir_all(&repo).unwrap();
+    sh(&repo, "git init -q -b main && git config user.email t@example.com && git config user.name T && printf 'one\\n' > kept.txt && git add -A && git commit -q -m first");
+    repo
+}
+
+fn idle_job(budget: u64) -> wh_daemon::jobs::NewJob {
+    wh_daemon::jobs::NewJob { kind: "idle".into(), name: "dependency check".into(), repo: "demo".into(), instructions: "List outdated dependencies.".into(), budget_tokens: budget, min_interval_s: 3600, ..Default::default() }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_idle_job_starts_by_itself_stops_at_its_budget_and_reports() {
+    let (batman, alfred, robin) = fleet().await;
+    // Two machines could run it; batman has no copy of the repository.
+    repo_in(&alfred, "demo");
+    repo_in(&robin, "demo");
+    let a = agent_on(&alfred, "block:busy#1", "/tmp");
+    assert!(alfred.d().job_add(&a, idle_job(1000)).is_err(), "only the human adds standing work");
+    let job = batman.d().job_add(&Caller::human(), idle_job(1000)).unwrap();
+
+    // Nobody starts it while alfred is working and robin... is idle: robin takes it. Exactly one run exists.
+    until("an idle machine to start the job", Duration::from_secs(10), || robin.sessions.started.lock().unwrap().len() + alfred.sessions.started.lock().unwrap().len() >= 1).await;
+    until("every machine to see the run", Duration::from_secs(5), || [&batman, &alfred, &robin].iter().all(|n| n.d().jobs().unwrap()[0].runs.first().is_some_and(|r| r.state == "running"))).await;
+    assert!(alfred.sessions.started.lock().unwrap().is_empty(), "a machine with a working session is not idle");
+    let (cwd, argv) = robin.sessions.started.lock().unwrap()[0].clone();
+    assert!(cwd.starts_with(robin.home.join("repos/.worktrees")) && cwd.join("kept.txt").exists());
+    assert!(argv.last().unwrap().contains("List outdated dependencies.") && argv.last().unwrap().contains("job_report"));
+    let session = robin.sessions.list.lock().unwrap()[0].clone();
+
+    // Under budget it keeps going.
+    robin.sessions.usage.lock().unwrap().insert(session.id.clone(), wh_adapters::usage::Usage { tokens: 400, cache_read: 9000, last_text: "looking".into() });
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(robin.sessions.sent.lock().unwrap().is_empty() && robin.sessions.stopped.lock().unwrap().is_empty());
+    // Over budget it is told to wrap up, then stopped, and its last words are the report.
+    robin.sessions.usage.lock().unwrap().insert(session.id.clone(), wh_adapters::usage::Usage { tokens: 1180, cache_read: 30000, last_text: "Found 3 outdated dependencies so far: a, b, c.".into() });
+    until("the budget warning", Duration::from_secs(5), || robin.sessions.sent.lock().unwrap().iter().any(|(s, t)| *s == session.id && t.contains("token budget"))).await;
+    assert!(robin.sessions.stopped.lock().unwrap().is_empty(), "it gets a moment to report");
+    until("the session to be stopped", Duration::from_secs(8), || *robin.sessions.stopped.lock().unwrap() == vec![session.id.clone()]).await;
+    until("the result to reach batman", Duration::from_secs(5), || batman.d().jobs().unwrap()[0].runs[0].ended_ms > 0).await;
+    let run = batman.d().jobs().unwrap()[0].runs[0].clone();
+    assert_eq!((run.state.as_str(), run.reason.as_str(), run.tokens, run.machine_name.as_str()), ("stopped", "token budget reached", 1180, "robin"));
+    assert!(run.result.contains("3 outdated dependencies"));
+    // The result is announced to the human in the fleet room.
+    let said = batman.d().chat_unread(None, false).unwrap();
+    assert!(said.len() == 1 && said[0].room == "fleet" && said[0].from_kind == "daemon" && said[0].body.contains("token budget reached") && said[0].body.contains("3 outdated"), "{said:?}");
+
+    // It does not run again before its interval, on any machine...
+    alfred.sessions.list.lock().unwrap().clear();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(batman.d().jobs().unwrap()[0].runs.len(), 1);
+    // ...unless the human says "Run now". This time the agent reports and its untouched worktree is removed.
+    batman.d().job_run(&Caller::human(), &job.id, Some("alfred")).unwrap();
+    until("alfred to start it", Duration::from_secs(8), || alfred.sessions.started.lock().unwrap().len() == 1).await;
+    let (cwd, _) = alfred.sessions.started.lock().unwrap()[0].clone();
+    let session = alfred.sessions.list.lock().unwrap()[0].clone();
+    until("the run to be recorded", Duration::from_secs(5), || alfred.d().jobs().unwrap()[0].runs[0].state == "running").await;
+    until("alfred to notice the new session", Duration::from_secs(5), || alfred.d().fleet_view().unwrap().sessions.iter().any(|v| v.session.id == session.id)).await;
+    alfred.sessions.usage.lock().unwrap().insert(session.id.clone(), wh_adapters::usage::Usage { tokens: 250, ..Default::default() });
+    alfred.d().job_report(&session.id, "Everything is up to date.").unwrap();
+    until("the report to reach batman", Duration::from_secs(5), || batman.d().jobs().unwrap()[0].runs.first().is_some_and(|r| r.state == "done")).await;
+    let run = batman.d().jobs().unwrap()[0].runs[0].clone();
+    assert_eq!((run.result.as_str(), run.tokens, run.machine_name.as_str()), ("Everything is up to date.", 250, "alfred"));
+    until("the worktree to be removed", Duration::from_secs(5), || !cwd.exists()).await;
+    assert_eq!(robin.sessions.started.lock().unwrap().len(), 1, "one machine answers a request");
+    stop(vec![batman, alfred, robin]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_schedule_runs_on_its_machine_and_a_missed_run_can_be_moved() {
+    let (batman, alfred, robin) = fleet().await;
+    repo_in(&alfred, "demo");
+    repo_in(&robin, "demo");
+    // Alfred is busy, which does not hold up a schedule.
+    agent_on(&robin, "block:busy#1", "/tmp");
+    let new = wh_daemon::jobs::NewJob { kind: "schedule".into(), name: "log review".into(), repo: "demo".into(), instructions: "Review the logs.".into(), machines: vec!["robin".into()], when: "every 3s".into(), ..Default::default() };
+    assert!(batman.d().job_add(&Caller::human(), wh_daemon::jobs::NewJob { machines: vec![], ..new.clone() }).is_err());
+    assert!(batman.d().job_add(&Caller::human(), wh_daemon::jobs::NewJob { when: "whenever".into(), ..new.clone() }).is_err());
+    let job = batman.d().job_add(&Caller::human(), new).unwrap();
+    assert!(job.next_ms > job.created_ms && !job.missed);
+
+    until("robin to run it when due", Duration::from_secs(10), || robin.sessions.started.lock().unwrap().len() == 1).await;
+    assert!(alfred.sessions.started.lock().unwrap().is_empty(), "a schedule belongs to one machine");
+    let session = robin.sessions.list.lock().unwrap().iter().find(|s| s.id.contains("fake")).unwrap().clone();
+    until("the run to be recorded", Duration::from_secs(5), || robin.d().jobs().unwrap()[0].runs.first().is_some_and(|r| r.state == "running")).await;
+    // The agent finishes without calling the report tool: its last words are the report.
+    robin.sessions.usage.lock().unwrap().insert(session.id.clone(), wh_adapters::usage::Usage { tokens: 90, cache_read: 0, last_text: "Nothing needs triage.".into() });
+    set_state(&robin, &session.id, "done");
+    until("alfred to see the result", Duration::from_secs(5), || alfred.d().jobs().unwrap()[0].runs.iter().any(|r| r.state == "done" && r.result == "Nothing needs triage." && r.slot_ms > 0 && r.machine_name == "robin")).await;
+
+    // Robin goes away. Its next due time passes, and the others flag it.
+    let robin_id = robin.d().id.clone();
+    stop(vec![robin]).await;
+    until("the missed run to be flagged", Duration::from_secs(15), || batman.d().jobs().unwrap()[0].missed).await;
+    assert!(alfred.sessions.started.lock().unwrap().is_empty(), "nobody runs another machine's schedule unasked");
+    // The human moves this run to alfred.
+    batman.d().job_run(&Caller::human(), &job.id, Some("alfred")).unwrap();
+    until("alfred to run it", Duration::from_secs(8), || alfred.sessions.started.lock().unwrap().len() == 1).await;
+    until("the flag to clear", Duration::from_secs(5), || { let j = batman.d().jobs().unwrap()[0].clone(); j.runs[0].machine_name == "alfred" && j.runs[0].machine != robin_id }).await;
+    stop(vec![batman, alfred]).await;
 }

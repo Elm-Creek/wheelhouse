@@ -5,6 +5,7 @@
 
 pub mod keystore;
 pub mod links;
+pub mod usage;
 pub mod metrics;
 pub mod network;
 pub mod sessions;

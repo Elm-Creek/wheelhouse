@@ -77,7 +77,7 @@ pub(crate) struct Received {
     pub worktree: String,
 }
 
-async fn git(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
+pub(crate) async fn git(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
     let mut cmd = tokio::process::Command::new("git");
     cmd.arg("-C").arg(dir).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
     // A handoff must never stop to ask for a passphrase or open an editor.
@@ -409,7 +409,7 @@ impl Daemon {
     }
 
     /// A local clone of a repository, by its remote address or else by its name.
-    async fn find_repo(&self, name: &str, remote: &str) -> Option<PathBuf> {
+    pub(crate) async fn find_repo(&self, name: &str, remote: &str) -> Option<PathBuf> {
         let mut by_name = None;
         for e in std::fs::read_dir(&self.cfg.repos_dir).ok()?.flatten() {
             let p = e.path();

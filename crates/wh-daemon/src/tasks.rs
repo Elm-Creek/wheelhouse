@@ -17,6 +17,7 @@ use wh_tasks::{Board, Fields};
 pub struct Caller {
     pub session: Option<String>,
     pub agent: String,
+    pub(crate) daemon: bool,
 }
 
 impl Caller {
@@ -25,14 +26,21 @@ impl Caller {
     }
 
     pub fn session(id: &str, agent: &str) -> Self {
-        Self { session: Some(id.to_string()), agent: agent.to_string() }
+        Self { session: Some(id.to_string()), agent: agent.to_string(), daemon: false }
     }
 
     pub fn author(&self) -> Author {
         match &self.session {
             Some(id) => Author::session(id),
+            None if self.daemon => Author::daemon(),
             None => Author::human(),
         }
+    }
+
+    /// The daemon itself speaking, as when it announces a job's result.
+    pub(crate) fn as_daemon(mut self) -> Self {
+        self.daemon = true;
+        self
     }
 }
 

@@ -8,6 +8,8 @@ mod handoff;
 mod local;
 mod loops;
 mod peer;
+pub mod chat;
+pub mod jobs;
 pub mod tasks;
 mod view;
 
@@ -91,6 +93,11 @@ pub struct Daemon {
     /// Handoff notes written by sessions that were asked for one.
     pub(crate) notes: Mutex<HashMap<String, String>>,
     pub(crate) note_arrived: Notify,
+    /// Rung when a message is posted here, so delivery does not wait for its next round.
+    pub(crate) chat_wake: Notify,
+    /// What sessions running jobs reported, by terminal id.
+    pub(crate) job_reports: Mutex<HashMap<String, String>>,
+    pub(crate) job_wake: Notify,
     /// This daemon, for jobs that outlive the call that starts them.
     pub(crate) me: std::sync::Weak<Daemon>,
 }
@@ -229,6 +236,9 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
         providers: Mutex::new(Vec::new()),
         notes: Mutex::new(HashMap::new()),
         note_arrived: Notify::new(),
+        chat_wake: Notify::new(),
+        job_reports: Mutex::new(HashMap::new()),
+        job_wake: Notify::new(),
         cfg,
     });
     daemon.reload_members()?;
@@ -253,6 +263,8 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     tasks.push(tokio::spawn(loops::sync(daemon.clone())));
     tasks.push(tokio::spawn(loops::leases(daemon.clone())));
     tasks.push(tokio::spawn(loops::providers(daemon.clone())));
+    tasks.push(tokio::spawn(chat::deliver(daemon.clone())));
+    tasks.push(tokio::spawn(jobs::runner(daemon.clone())));
     Ok(Handle { daemon, tasks })
 }
 

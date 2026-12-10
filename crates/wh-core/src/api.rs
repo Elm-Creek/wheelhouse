@@ -294,3 +294,107 @@ pub struct Handoff {
     pub worktree: String,
     pub started_ms: u64,
 }
+
+/// One chat message, as the interfaces show it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ChatMessage {
+    pub id: String,
+    /// "fleet", "task:<id>", or "dm:<machine id>/<session id>".
+    pub room: String,
+    pub body: String,
+    /// "human", "session", or "daemon".
+    pub from_kind: String,
+    #[serde(default)]
+    pub from_session: String,
+    #[serde(default)]
+    pub from_agent: String,
+    pub from_machine: String,
+    #[serde(default)]
+    pub from_machine_name: String,
+    /// Who it is addressed to: "human", "machine:<id>", "session:<machine id>/<session id>".
+    #[serde(default)]
+    pub to: Vec<String>,
+    /// The same, in words.
+    #[serde(default)]
+    pub to_names: Vec<String>,
+    pub ts_ms: u64,
+    /// How many agent-to-agent messages led to this one without the human.
+    #[serde(default)]
+    pub depth: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ChatRoom {
+    pub id: String,
+    pub name: String,
+    pub messages: u64,
+    pub last_ms: u64,
+    #[serde(default)]
+    pub last_body: String,
+    /// Messages addressed to the human that the human has not read here.
+    #[serde(default)]
+    pub unread: u64,
+}
+
+/// One run of a job on one machine.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct JobRun {
+    pub id: String,
+    pub job: String,
+    pub machine: String,
+    #[serde(default)]
+    pub machine_name: String,
+    #[serde(default)]
+    pub session: String,
+    #[serde(default)]
+    pub worktree: String,
+    pub started_ms: u64,
+    #[serde(default)]
+    pub ended_ms: u64,
+    /// "starting", "running", "done", "failed", or "stopped".
+    pub state: String,
+    /// Why it ended, when that needs saying: "token budget reached", for example.
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub result: String,
+    #[serde(default)]
+    pub tokens: u64,
+    /// For a scheduled job: the time this run was due.
+    #[serde(default)]
+    pub slot_ms: u64,
+}
+
+/// Standing work: an idle queue entry, or a job on a machine's schedule.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Job {
+    pub id: String,
+    /// "idle" or "schedule".
+    pub kind: String,
+    pub name: String,
+    pub repo: String,
+    pub instructions: String,
+    pub agent: String,
+    /// Idle: machines allowed to run it, empty for any. Schedule: the one machine it belongs to.
+    #[serde(default)]
+    pub machines: Vec<String>,
+    #[serde(default)]
+    pub machine_names: Vec<String>,
+    pub budget_tokens: u64,
+    /// Idle: the least time between runs.
+    #[serde(default)]
+    pub min_interval_s: u64,
+    /// Schedule: "every 6h", "daily 07:30", "weekdays 07:30", or "mon,thu 07:30".
+    #[serde(default)]
+    pub when: String,
+    pub created_ms: u64,
+    /// Newest first.
+    #[serde(default)]
+    pub runs: Vec<JobRun>,
+    /// Schedule: when it is next due. Idle: the earliest it may run again.
+    #[serde(default)]
+    pub next_ms: u64,
+    /// Schedule: the last due time passed without a run.
+    #[serde(default)]
+    pub missed: bool,
+}

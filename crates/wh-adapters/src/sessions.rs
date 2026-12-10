@@ -22,6 +22,16 @@ pub trait SessionAdapter: Send + Sync {
     async fn start(&self, cwd: &Path, argv: &[String], label: &str) -> Result<String>;
     /// Ask the agent in a session to exit. The terminal may stay open.
     async fn stop(&self, session: &str) -> Result<()>;
+    /// Tokens a session has used since `since_ms`, where its agent keeps records we can read.
+    async fn usage(&self, session: &Session, since_ms: u64) -> Option<crate::usage::Usage> {
+        match session.agent.as_str() {
+            "claude-code" => {
+                let cwd = std::path::PathBuf::from(&session.cwd);
+                tokio::task::spawn_blocking(move || crate::usage::claude(&cwd, since_ms)).await.ok().flatten()
+            }
+            _ => None,
+        }
+    }
 }
 
 /// No session layer: the machine reports metrics only.
@@ -54,6 +64,8 @@ pub struct FakeSessions {
     pub sent: Mutex<Vec<(String, String)>>,
     pub started: Mutex<Vec<(std::path::PathBuf, Vec<String>)>>,
     pub stopped: Mutex<Vec<String>>,
+    /// What `usage` answers, by session id.
+    pub usage: Mutex<HashMap<String, crate::usage::Usage>>,
 }
 
 #[async_trait]
@@ -80,6 +92,9 @@ impl SessionAdapter for FakeSessions {
         self.stopped.lock().unwrap().push(session.to_string());
         self.list.lock().unwrap().retain(|s| s.id != session);
         Ok(())
+    }
+    async fn usage(&self, session: &Session, _: u64) -> Option<crate::usage::Usage> {
+        self.usage.lock().unwrap().get(&session.id).cloned()
     }
 }
 

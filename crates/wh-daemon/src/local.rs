@@ -43,6 +43,14 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/handoffs/{id}", get(handoff))
         .route("/v1/handoff/note", post(handoff_note))
         .route("/v1/providers/{name}", post(provider_set))
+        .route("/v1/jobs", get(jobs).post(job_add))
+        .route("/v1/jobs/report", post(job_report))
+        .route("/v1/jobs/{id}", axum::routing::delete(job_remove))
+        .route("/v1/jobs/{id}/run", post(job_run))
+        .route("/v1/chat/rooms", get(chat_rooms))
+        .route("/v1/chat/messages", get(chat_messages))
+        .route("/v1/chat/post", post(chat_post))
+        .route("/v1/chat/unread", get(chat_unread))
         .with_state(d)
 }
 
@@ -277,4 +285,69 @@ async fn provider_set(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(name): Pa
         return Err(bad("only the human stores credentials"));
     }
     user(d.provider_set(&name, &b.secret).map(|_| json!({"provider": name})))
+}
+
+// ---- chat ----
+
+use wh_core::api::{ChatMessage, ChatRoom};
+
+#[derive(Deserialize)]
+struct ChatQuery {
+    #[serde(default)]
+    room: String,
+    limit: Option<usize>,
+    /// Look without marking the messages as shown.
+    #[serde(default)]
+    peek: bool,
+}
+
+async fn chat_rooms(State(d): State<Arc<Daemon>>) -> Res<Vec<ChatRoom>> {
+    user(d.chat_rooms())
+}
+
+async fn chat_messages(State(d): State<Arc<Daemon>>, Query(q): Query<ChatQuery>) -> Res<Vec<ChatMessage>> {
+    user(d.chat_messages(&q.room, q.limit.unwrap_or(50)))
+}
+
+async fn chat_post(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(p): Json<crate::chat::Post>) -> Res<ChatMessage> {
+    user(d.chat_post(&caller(&h), p))
+}
+
+/// What is waiting for the caller: `messages`, and `text` as an agent should be shown it.
+async fn chat_unread(State(d): State<Arc<Daemon>>, h: HeaderMap, Query(q): Query<ChatQuery>) -> Res<Value> {
+    let c = caller(&h);
+    user(d.chat_unread(c.session.as_deref(), !q.peek).map(|m| json!({"text": if m.is_empty() { String::new() } else { crate::chat::for_agent(&m) }, "messages": m})))
+}
+
+// ---- jobs ----
+
+use wh_core::api::Job;
+
+async fn jobs(State(d): State<Arc<Daemon>>) -> Res<Vec<Job>> {
+    user(d.jobs())
+}
+
+async fn job_add(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(j): Json<crate::jobs::NewJob>) -> Res<Job> {
+    user(d.job_add(&caller(&h), j))
+}
+
+async fn job_remove(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>) -> Res<Value> {
+    user(d.job_remove(&caller(&h), &id).map(|_| json!({"removed": id})))
+}
+
+#[derive(Deserialize)]
+struct JobBody {
+    #[serde(default)]
+    machine: Option<String>,
+    #[serde(default)]
+    result: String,
+}
+
+async fn job_run(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(b): Json<JobBody>) -> Res<Job> {
+    user(d.job_run(&caller(&h), &id, b.machine.as_deref()))
+}
+
+async fn job_report(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<JobBody>) -> Res<Value> {
+    let Some(session) = caller(&h).session else { return Err(bad("a job report comes from the session running the job")) };
+    user(d.job_report(&session, &b.result).map(|_| json!({"ok": true})))
 }
