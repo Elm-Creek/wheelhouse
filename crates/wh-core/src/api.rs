@@ -145,6 +145,8 @@ pub struct Status {
     pub members: u32,
     pub events: u64,
     pub keystore: String,
+    #[serde(default)]
+    pub apps: Vec<String>,
 }
 
 /// A fingerprint of the whole replicated log. Two machines hold identical

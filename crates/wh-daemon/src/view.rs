@@ -29,6 +29,7 @@ pub(crate) fn status(d: &Daemon) -> Result<Status> {
         members: members.as_ref().map(|m| m.active().count() as u32).unwrap_or(0),
         events: d.store.count()?,
         keystore: d.keystore_name.into(),
+        apps: d.cfg.apps.clone(),
     })
 }
 

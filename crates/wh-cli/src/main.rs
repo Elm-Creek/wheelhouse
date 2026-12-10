@@ -1,13 +1,18 @@
 //! `wheelhouse`: everything the desktop app does, from the terminal.
 
+mod agents;
 mod dash;
 mod fmt;
+mod mcp;
 mod service;
+mod tasks;
 
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use wh_client::Client;
+use serde_json::json;
+use wh_client::{Client, Identity};
+use wh_core::api::{Handoff, Task};
 
 #[derive(Parser)]
 #[command(name = "wheelhouse", version, about = "See and run coding agents across your machines.")]
@@ -68,12 +73,154 @@ enum Cmd {
     Remove { machine: String },
     /// Find Wheelhouse daemons on the private network.
     Discover,
+    /// Work with the task board.
+    Task {
+        #[command(subcommand)]
+        cmd: TaskCmd,
+    },
+    /// Move a session, and the task it holds, to another machine.
+    Send {
+        /// A task id (T-...) or a session id.
+        what: String,
+        #[arg(long)]
+        to: String,
+        /// Use this handoff note instead of asking the agent for one.
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Handoff notes and history.
+    Handoff {
+        #[command(subcommand)]
+        cmd: HandoffCmd,
+    },
+    /// Store a credential for an outside tracker in this machine's keystore.
+    /// The secret is read from standard input.
+    Provider {
+        #[command(subcommand)]
+        cmd: ProviderCmd,
+    },
+    /// Serve the fleet's tools to an agent over MCP. Agents start this themselves.
+    Mcp,
+    /// Connect Claude Code and Codex on this machine to Wheelhouse.
+    Agents {
+        #[command(subcommand)]
+        cmd: AgentsCmd,
+    },
     /// Start the daemon at login and keep it running.
     Install,
     /// Stop the daemon and stop starting it at login. Data is kept.
     Uninstall,
     /// Restart the daemon.
     Restart,
+}
+
+#[derive(Subcommand)]
+enum TaskCmd {
+    /// List open tasks.
+    List {
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        machine: Option<String>,
+        /// Only tasks this session holds.
+        #[arg(long)]
+        mine: bool,
+        /// Only ready tasks this machine can take.
+        #[arg(long)]
+        available: bool,
+        /// Include finished tasks.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show one task with its description, links and comments.
+    Get { id: String },
+    /// Create a task from a title, or from a ticket URL with --url.
+    Create {
+        title: Option<String>,
+        #[arg(short, long)]
+        description: Option<String>,
+        /// Default: the repository of the current directory.
+        #[arg(long)]
+        repo: Option<String>,
+        /// 0 urgent, 1 high, 2 normal, 3 low.
+        #[arg(short, long)]
+        priority: Option<u8>,
+        /// A role tag a machine needs to take it (repeatable).
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long)]
+        parent: Option<String>,
+        /// Put it in the backlog instead of ready.
+        #[arg(long)]
+        backlog: bool,
+        /// A GitHub, Linear, Jira, GitLab or Sentry URL, or any link.
+        #[arg(long)]
+        url: Option<String>,
+    },
+    Claim { id: String },
+    Release { id: String },
+    /// Finish a task with a summary of what was done.
+    Complete {
+        id: String,
+        #[arg(short = 'm', long, default_value = "")]
+        summary: String,
+        #[arg(long)]
+        failed: bool,
+    },
+    Comment { id: String, body: String },
+    /// Change fields. Status: backlog, ready, in_progress, needs_review, done, failed.
+    Update {
+        id: String,
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(short, long)]
+        description: Option<String>,
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(short, long)]
+        priority: Option<u8>,
+        #[arg(long)]
+        parent: Option<String>,
+    },
+    /// Delete a task. Only the human can.
+    Delete { id: String },
+    /// Outside tickets and links.
+    Link {
+        #[command(subcommand)]
+        cmd: LinkCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum LinkCmd {
+    Add { id: String, url: String },
+    /// Print the full description and comments of a task's outside ticket.
+    Fetch { id: String, url: Option<String> },
+}
+
+#[derive(Subcommand)]
+enum HandoffCmd {
+    /// Deliver the handoff note an agent was asked for.
+    Note { note: String },
+    /// Recent handoffs.
+    List,
+}
+
+#[derive(Subcommand)]
+enum ProviderCmd {
+    /// linear, jira (as email:token), gitlab, or sentry.
+    Set { name: String },
+}
+
+#[derive(Subcommand)]
+enum AgentsCmd {
+    /// Register the tools with Claude Code and Codex and install the skill.
+    Install,
+    Uninstall,
 }
 
 #[derive(Subcommand)]
@@ -106,7 +253,8 @@ async fn main() {
 
 async fn run(cli: Cli) -> Result<()> {
     let home = cli.home.unwrap_or_else(wh_core::paths::home);
-    let c = Client::new(&home);
+    // Inside an agent's session, act as that session; otherwise as the human.
+    let c = Client::new(&home).acting_as(Identity::detect());
     let json = cli.json;
     match cli.cmd.unwrap_or(Cmd::Status) {
         Cmd::Status => {
@@ -243,9 +391,97 @@ async fn run(cli: Cli) -> Result<()> {
                 println!("{:<16} {:<22} {}", d["name"].as_str().unwrap_or(""), d["addr"].as_str().unwrap_or(""), if d["in_fleet"] == true { "in a fleet" } else { "not in a fleet" });
             }
         }
+        Cmd::Task { cmd } => task(&c, cmd, json).await?,
+        Cmd::Send { what, to, note } => {
+            let h = tasks::send(&c, &what, &to, note, |step| eprintln!("  {step}")).await?;
+            if json {
+                return print_json(&h);
+            }
+            println!("Sent to {}. The new session is working in {}", h.to, h.worktree);
+        }
+        Cmd::Handoff { cmd: HandoffCmd::Note { note } } => {
+            let _: serde_json::Value = c.post("/v1/handoff/note", &json!({"note": note})).await?;
+            println!("note received; stop working now");
+        }
+        Cmd::Handoff { cmd: HandoffCmd::List } => {
+            let list: Vec<Handoff> = c.get("/v1/handoffs").await?;
+            if json {
+                return print_json(&list);
+            }
+            if list.is_empty() {
+                println!("No handoffs yet.");
+            }
+            for h in list.iter().take(20) {
+                println!("{}", tasks::handoff_line(h));
+            }
+        }
+        Cmd::Provider { cmd: ProviderCmd::Set { name } } => {
+            let mut secret = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut secret)?;
+            let _: serde_json::Value = c.post(&format!("/v1/providers/{}", tasks::enc(&name)), &json!({"secret": secret.trim()})).await?;
+            println!("Stored the {name} credential in this machine's keystore.");
+        }
+        Cmd::Mcp => mcp::serve(c).await?,
+        Cmd::Agents { cmd: AgentsCmd::Install } => agents::install()?,
+        Cmd::Agents { cmd: AgentsCmd::Uninstall } => agents::uninstall()?,
         Cmd::Install => service::install(&home)?,
         Cmd::Uninstall => service::uninstall()?,
         Cmd::Restart => service::restart()?,
+    }
+    Ok(())
+}
+
+async fn task(c: &Client, cmd: TaskCmd, json: bool) -> Result<()> {
+    let show = |t: Task, names: std::collections::HashMap<String, String>, full: bool| -> Result<()> {
+        if json {
+            return print_json(&t);
+        }
+        println!("{}", if full { tasks::detail(&t, &names) } else { tasks::line(&t, &names) });
+        Ok(())
+    };
+    let names = tasks::machine_names(c).await;
+    match cmd {
+        TaskCmd::List { status, repo, machine, mine, available, all } => {
+            let flag = |b: bool| if b { "true".to_string() } else { String::new() };
+            let list = tasks::list(c, &[("status", status.unwrap_or_default()), ("repo", repo.unwrap_or_default()), ("machine", machine.unwrap_or_default()), ("mine", flag(mine)), ("available", flag(available)), ("all", flag(all))]).await?;
+            if json {
+                return print_json(&list);
+            }
+            if list.is_empty() {
+                println!("No tasks.");
+            }
+            for t in &list {
+                println!("{}", tasks::line(t, &names));
+            }
+        }
+        TaskCmd::Get { id } => show(c.get(&format!("/v1/tasks/{}", tasks::enc(&id))).await?, names, true)?,
+        TaskCmd::Create { title, description, repo, priority, tags, parent, backlog, url } => {
+            if title.is_none() && url.is_none() {
+                bail!("give a title, or --url to create the task from a ticket");
+            }
+            let body = json!({
+                "title": title.unwrap_or_default(), "description": description, "repo": repo.unwrap_or_else(tasks::current_repo),
+                "priority": priority, "tags": if tags.is_empty() { None } else { Some(tags) }, "parent": parent,
+                "status": if backlog { Some("backlog") } else { None }, "url": url,
+            });
+            show(c.post("/v1/tasks", &body).await?, names, false)?
+        }
+        TaskCmd::Claim { id } => show(tasks::act(c, &id, "claim", json!({})).await?, names, true)?,
+        TaskCmd::Release { id } => show(tasks::act(c, &id, "release", json!({})).await?, names, false)?,
+        TaskCmd::Complete { id, summary, failed } => show(tasks::act(c, &id, "complete", json!({"summary": summary, "failed": failed})).await?, names, false)?,
+        TaskCmd::Comment { id, body } => show(tasks::act(c, &id, "comment", json!({"body": body})).await?, names, false)?,
+        TaskCmd::Update { id, status, title, description, repo, priority, parent } => {
+            show(tasks::act(c, &id, "update", json!({"status": status, "title": title, "description": description, "repo": repo, "priority": priority, "parent": parent})).await?, names, false)?
+        }
+        TaskCmd::Delete { id } => {
+            let _: serde_json::Value = c.delete(&format!("/v1/tasks/{}", tasks::enc(&id))).await?;
+            println!("Deleted {id}.");
+        }
+        TaskCmd::Link { cmd: LinkCmd::Add { id, url } } => show(tasks::act(c, &id, "links", json!({"url": url})).await?, names, true)?,
+        TaskCmd::Link { cmd: LinkCmd::Fetch { id, url } } => {
+            let v: serde_json::Value = c.post(&format!("/v1/tasks/{}/links/fetch", tasks::enc(&id)), &json!({"url": url})).await?;
+            println!("{}", v["text"].as_str().unwrap_or_default());
+        }
     }
     Ok(())
 }

@@ -23,15 +23,64 @@ pub enum ClientError {
 
 pub type Result<T> = std::result::Result<T, ClientError>;
 
+/// The agent session a command is running inside, if any.
+#[derive(Clone, Debug)]
+pub struct Identity {
+    pub session: String,
+    pub agent: String,
+}
+
+impl Identity {
+    /// Find the agent this process was started by: the nearest parent
+    /// process that is a known agent program. The session id is the Rex
+    /// terminal it runs in plus its process id, which is how the daemon names
+    /// the same session. WHEELHOUSE_SESSION overrides the search.
+    pub fn detect() -> Option<Self> {
+        if let Ok(s) = std::env::var("WHEELHOUSE_SESSION") {
+            return (!s.is_empty()).then(|| Self { session: s, agent: std::env::var("WHEELHOUSE_AGENT").unwrap_or_default() });
+        }
+        let mut pid = std::process::id().to_string();
+        for _ in 0..16 {
+            let out = std::process::Command::new("/bin/ps").args(["-o", "ppid=,args=", "-p", &pid]).output().ok()?;
+            let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let (ppid, args) = line.split_once(char::is_whitespace)?;
+            let argv0 = args.trim().split_whitespace().next().unwrap_or("");
+            if let Some(agent) = wh_core::agent_type(argv0) {
+                let session = match std::env::var("REX_BLOCK") {
+                    Ok(block) if !block.is_empty() => format!("{block}#{pid}"),
+                    _ => format!("pid:{pid}"),
+                };
+                return Some(Self { session, agent: agent.to_string() });
+            }
+            if ppid.trim() == "1" || ppid.trim() == "0" {
+                return None;
+            }
+            pid = ppid.trim().to_string();
+        }
+        None
+    }
+}
+
 #[derive(Clone)]
 pub struct Client {
     socket: PathBuf,
+    identity: Option<Identity>,
 }
 
 impl Client {
     /// Client for the daemon whose data directory is `home`.
     pub fn new(home: &Path) -> Self {
-        Self { socket: wh_core::paths::socket(home) }
+        Self { socket: wh_core::paths::socket(home), identity: None }
+    }
+
+    /// Act as an agent session rather than as the human.
+    pub fn acting_as(mut self, identity: Option<Identity>) -> Self {
+        self.identity = identity;
+        self
+    }
+
+    pub fn identity(&self) -> Option<&Identity> {
+        self.identity.as_ref()
     }
 
     /// Client for this user's default daemon.
@@ -44,11 +93,11 @@ impl Client {
         let stream = tokio::net::UnixStream::connect(&self.socket).await.map_err(|_| ClientError::NotRunning(self.socket.display().to_string()))?;
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await.map_err(|e| t(&e))?;
         tokio::spawn(conn);
-        let req = hyper::Request::builder()
-            .method(method)
-            .uri(path)
-            .header("host", "wheelhoused")
-            .header("content-type", "application/json")
+        let mut builder = hyper::Request::builder().method(method).uri(path).header("host", "wheelhoused").header("content-type", "application/json");
+        if let Some(id) = &self.identity {
+            builder = builder.header("x-wh-session", &id.session).header("x-wh-agent", &id.agent);
+        }
+        let req = builder
             .body(Full::new(Bytes::from(body.unwrap_or_default())))
             .map_err(|e| t(&e))?;
         let resp = sender.send_request(req).await.map_err(|e| t(&e))?;
@@ -68,6 +117,10 @@ impl Client {
     pub async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
         let bytes = serde_json::to_vec(body).map_err(|e| ClientError::Transport(e.to_string()))?;
         self.request("POST", path, Some(bytes)).await
+    }
+
+    pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        self.request("DELETE", path, None).await
     }
 
     pub async fn status(&self) -> Result<Status> {

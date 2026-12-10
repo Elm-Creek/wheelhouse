@@ -42,3 +42,16 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
     getrandom::fill(&mut b).expect("os random source");
     b
 }
+
+/// Map a program name, as a process or a status report gives it, to an agent type.
+pub fn agent_type(name: &str) -> Option<&'static str> {
+    let base = name.rsplit('/').next().unwrap_or(name).trim_start_matches('-').to_ascii_lowercase();
+    match base.as_str() {
+        "claude" | "claude-code" => Some("claude-code"),
+        "codex" | "codex-cli" => Some("codex"),
+        "gemini" | "gemini-cli" => Some("gemini"),
+        "opencode" => Some("opencode"),
+        "aider" => Some("aider"),
+        _ => None,
+    }
+}
