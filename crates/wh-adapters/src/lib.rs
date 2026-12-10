@@ -34,8 +34,18 @@ pub fn find_program(name: &str) -> Option<std::path::PathBuf> {
         dirs.push(home.join(".local/bin"));
         dirs.push(home.join(".cargo/bin"));
     }
-    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/Applications/Tailscale.app/Contents/MacOS"] {
+    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/Applications/Tailscale.app/Contents/MacOS", "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS"] {
         dirs.push(d.into());
     }
-    dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+    if let Some(p) = dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file()) {
+        return Some(p);
+    }
+    // A service starts with a bare PATH. Programs installed through a version
+    // manager (nvm and the like) are only on the PATH the user's shell builds.
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let out = std::process::Command::new(shell).args(["-lic", &format!("command -v {name}")]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().rev().map(|l| std::path::PathBuf::from(l.trim())).find(|p| p.is_absolute() && p.is_file())
 }
