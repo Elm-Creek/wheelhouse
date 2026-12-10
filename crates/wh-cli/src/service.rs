@@ -1,0 +1,154 @@
+//! Running the daemon as a per-user service: a LaunchAgent on macOS, a
+//! systemd user unit on Linux. Per-user, because the daemon needs the user's
+//! keychain and the user's Rex server.
+
+use anyhow::{bail, Context, Result};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const LABEL: &str = "dev.wheelhouse.wheelhoused";
+
+fn daemon_binary() -> Result<PathBuf> {
+    let me = std::env::current_exe()?.canonicalize()?;
+    let beside = me.with_file_name("wheelhoused");
+    if beside.is_file() {
+        return Ok(beside);
+    }
+    bail!("wheelhoused was not found next to {}; install both programs in the same directory", me.display())
+}
+
+fn sh(cmd: &mut Command) -> Result<(bool, String)> {
+    let out = cmd.output().with_context(|| format!("running {:?}", cmd.get_program()))?;
+    Ok((out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string()))
+}
+
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::*;
+
+    fn plist_path() -> PathBuf {
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/LaunchAgents").join(format!("{LABEL}.plist"))
+    }
+
+    fn domain() -> Result<String> {
+        let (_, uid) = sh(Command::new("/usr/bin/id").arg("-u"))?;
+        Ok(format!("gui/{uid}"))
+    }
+
+    pub fn install(home: &Path) -> Result<()> {
+        let bin = daemon_binary()?;
+        std::fs::create_dir_all(home)?;
+        // launchd starts programs with a bare PATH; pass on the one that can
+        // find rex, tailscale and git.
+        let path = std::env::var("PATH").unwrap_or_default();
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{LABEL}</string>
+  <key>ProgramArguments</key>
+  <array><string>{bin}</string><string>--home</string><string>{home}</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>{path}</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+  <key>StandardOutPath</key><string>{log}</string>
+</dict>
+</plist>
+"#,
+            bin = xml(&bin.to_string_lossy()),
+            home = xml(&home.to_string_lossy()),
+            path = xml(&path),
+            log = xml(&wh_core::paths::log(home).to_string_lossy()),
+        );
+        let p = plist_path();
+        std::fs::create_dir_all(p.parent().unwrap())?;
+        let domain = domain()?;
+        // Replace a running copy so an upgrade takes effect.
+        let _ = sh(Command::new("/bin/launchctl").args(["bootout", &format!("{domain}/{LABEL}")]));
+        std::fs::write(&p, plist)?;
+        let (ok, out) = sh(Command::new("/bin/launchctl").args(["bootstrap", &domain]).arg(&p))?;
+        if !ok {
+            bail!("launchctl could not start the daemon: {out}");
+        }
+        println!("wheelhoused is installed and will start at login.");
+        println!("  program  {}", bin.display());
+        println!("  log      {}", wh_core::paths::log(home).display());
+        Ok(())
+    }
+
+    pub fn uninstall() -> Result<()> {
+        let _ = sh(Command::new("/bin/launchctl").args(["bootout", &format!("{}/{LABEL}", domain()?)]));
+        let _ = std::fs::remove_file(plist_path());
+        println!("wheelhoused is stopped and will no longer start at login. Its data was kept.");
+        Ok(())
+    }
+
+    pub fn restart() -> Result<()> {
+        let (ok, out) = sh(Command::new("/bin/launchctl").args(["kickstart", "-k", &format!("{}/{LABEL}", domain()?)]))?;
+        if !ok {
+            bail!("could not restart the daemon: {out}. Is it installed? Run `wheelhouse install`.");
+        }
+        println!("wheelhoused restarted.");
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod imp {
+    use super::*;
+
+    fn unit_path() -> PathBuf {
+        let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
+        base.join("systemd/user/wheelhoused.service")
+    }
+
+    fn systemctl(args: &[&str]) -> Result<()> {
+        let (ok, out) = sh(Command::new("systemctl").arg("--user").args(args))?;
+        if !ok {
+            bail!("systemctl --user {}: {out}", args.join(" "));
+        }
+        Ok(())
+    }
+
+    pub fn install(home: &Path) -> Result<()> {
+        let bin = daemon_binary()?;
+        std::fs::create_dir_all(home)?;
+        let unit = format!(
+            "[Unit]\nDescription=Wheelhouse daemon ({LABEL})\nAfter=network-online.target\n\n[Service]\nExecStart=\"{}\" --home \"{}\"\nEnvironment=PATH={}\nRestart=always\nRestartSec=2\n\n[Install]\nWantedBy=default.target\n",
+            bin.display(),
+            home.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let p = unit_path();
+        std::fs::create_dir_all(p.parent().unwrap())?;
+        std::fs::write(&p, unit)?;
+        systemctl(&["daemon-reload"])?;
+        systemctl(&["enable", "--now", "wheelhoused.service"])?;
+        println!("wheelhoused is installed and will start at login.");
+        println!("To start it at boot without a login, run: loginctl enable-linger $USER");
+        Ok(())
+    }
+
+    pub fn uninstall() -> Result<()> {
+        let _ = systemctl(&["disable", "--now", "wheelhoused.service"]);
+        let _ = std::fs::remove_file(unit_path());
+        println!("wheelhoused is stopped and will no longer start at login. Its data was kept.");
+        Ok(())
+    }
+
+    pub fn restart() -> Result<()> {
+        systemctl(&["restart", "wheelhoused.service"])?;
+        println!("wheelhoused restarted.");
+        Ok(())
+    }
+}
+
+pub use imp::{install, restart, uninstall};
