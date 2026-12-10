@@ -73,7 +73,10 @@ mod imp {
         let domain = domain()?;
         // Replace a running copy so an upgrade takes effect.
         let _ = sh(Command::new("/bin/launchctl").args(["bootout", &format!("{domain}/{LABEL}")]));
-        std::fs::write(&p, plist)?;
+        if let Err(e) = std::fs::write(&p, plist) {
+            let dir = p.parent().unwrap().display();
+            bail!("cannot write {}: {e}. If {dir} belongs to root, fix it with: sudo chown $(whoami) \"{dir}\"", p.display());
+        }
         // Unloading the old copy takes a moment, and loading fails until it is gone.
         let mut tries = 0;
         loop {
