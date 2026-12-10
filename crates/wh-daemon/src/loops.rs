@@ -127,6 +127,21 @@ pub(crate) async fn sessions(d: Arc<Daemon>) {
             for (kind, payload) in &changes {
                 d.append(Author::daemon(), kind, payload)?;
             }
+            // A session that stops for the human says so in its room, where the human can answer it.
+            for s in now.values().filter(|s| s.state == "waiting" && prev.get(&s.id).is_none_or(|p| p.state != "waiting" || p.waiting_on != s.waiting_on)) {
+                let what = match s.waiting_on.as_str() {
+                    "permission" => "permission",
+                    "question" => "an answer",
+                    "auth" => "a login",
+                    _ => "input",
+                };
+                let detail = if s.msg.is_empty() { String::new() } else { format!(": {}", s.msg) };
+                let body = format!("Waiting on you for {what}{detail}. A reply here is typed into its terminal.");
+                let room = format!("dm:{}/{}", d.id, s.id.split('#').next().unwrap_or(&s.id));
+                if let Err(e) = d.chat_post(&crate::tasks::Caller::human().as_daemon(), crate::chat::Post { room: Some(room), to: vec!["human".into()], body }) {
+                    tracing::warn!("announcing a waiting session: {e}");
+                }
+            }
             let stale = last_publish.map_or(true, |t| t.elapsed() > d.cfg.timing.heartbeat * 2);
             if list != last_list || stale {
                 d.publish("sessions", &list)?;

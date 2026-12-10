@@ -1,6 +1,7 @@
 //! `wheelhouse`: everything the desktop app does, from the terminal.
 
 mod agents;
+mod chat;
 mod dash;
 mod fmt;
 mod mcp;
@@ -12,7 +13,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use serde_json::json;
 use wh_client::{Client, Identity};
-use wh_core::api::{Handoff, Task};
+use wh_core::api::{Handoff, Job, Task};
 
 #[derive(Parser)]
 #[command(name = "wheelhouse", version, about = "See and run coding agents across your machines.")]
@@ -99,6 +100,28 @@ enum Cmd {
         #[command(subcommand)]
         cmd: ProviderCmd,
     },
+    /// Talk with agents and read what they say.
+    Chat {
+        #[command(subcommand)]
+        cmd: ChatCmd,
+    },
+    /// Standing work a machine does when it has nothing else to do.
+    Queue {
+        #[command(subcommand)]
+        cmd: QueueCmd,
+    },
+    /// Recurring jobs on a machine's schedule.
+    Schedule {
+        #[command(subcommand)]
+        cmd: ScheduleCmd,
+    },
+    /// For the session running a job.
+    Job {
+        #[command(subcommand)]
+        cmd: JobCmd,
+    },
+    /// Run by an agent's hooks to show it new messages. Reads the hook's input on standard input.
+    Hook,
     /// Serve the fleet's tools to an agent over MCP. Agents start this themselves.
     Mcp,
     /// Connect Claude Code and Codex on this machine to Wheelhouse.
@@ -221,6 +244,105 @@ enum AgentsCmd {
     /// Register the tools with Claude Code and Codex and install the skill.
     Install,
     Uninstall,
+}
+
+#[derive(Subcommand)]
+enum ChatCmd {
+    /// Post a message. With no --to it goes to the fleet room.
+    Post {
+        body: String,
+        /// "human", a machine name, a session's short name, or a task id (repeatable).
+        #[arg(long)]
+        to: Vec<String>,
+        /// "fleet" or a task id.
+        #[arg(long)]
+        room: Option<String>,
+    },
+    /// Read a room: "fleet" (default), a task id, or a session's short name.
+    Read {
+        room: Option<String>,
+        #[arg(short = 'n', long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Messages addressed to you that you have not seen.
+    Unread {
+        /// Leave them unread.
+        #[arg(long)]
+        peek: bool,
+    },
+    /// Every room, with what is new.
+    Rooms,
+}
+
+#[derive(clap::Args)]
+struct JobSpec {
+    /// What the agent should do.
+    instructions: String,
+    /// Repository name.
+    #[arg(long)]
+    repo: String,
+    #[arg(long)]
+    name: Option<String>,
+    /// Stop the run when it has used this many tokens.
+    #[arg(long, default_value_t = 200_000)]
+    budget: u64,
+    #[arg(long, default_value = "claude-code")]
+    agent: String,
+}
+
+#[derive(Subcommand)]
+enum QueueCmd {
+    /// Add work for idle machines.
+    Add {
+        #[command(flatten)]
+        spec: JobSpec,
+        /// A machine allowed to run it (repeatable). Default: any.
+        #[arg(long = "machine")]
+        machines: Vec<String>,
+        /// Least hours between runs.
+        #[arg(long, default_value_t = 24.0)]
+        every_hours: f64,
+    },
+    List,
+    /// Run an entry now, on a named machine or whichever takes it first.
+    Run {
+        id: String,
+        #[arg(long)]
+        on: Option<String>,
+    },
+    Rm { id: String },
+}
+
+#[derive(Subcommand)]
+enum ScheduleCmd {
+    /// Add a recurring job to one machine's schedule.
+    Add {
+        #[command(flatten)]
+        spec: JobSpec,
+        /// The machine it runs on.
+        #[arg(long)]
+        on: String,
+        /// "every 6h", "daily 07:30", "weekdays 07:30", or "mon,thu 07:30" (the machine's local time).
+        #[arg(long)]
+        when: String,
+    },
+    List {
+        #[arg(long)]
+        machine: Option<String>,
+    },
+    /// Run a job now. With --on, on another machine: use this for a missed run.
+    Run {
+        id: String,
+        #[arg(long)]
+        on: Option<String>,
+    },
+    Rm { id: String },
+}
+
+#[derive(Subcommand)]
+enum JobCmd {
+    /// Report the result of the job this session is running.
+    Report { result: String },
 }
 
 #[derive(Subcommand)]
@@ -421,6 +543,66 @@ async fn run(cli: Cli) -> Result<()> {
             let _: serde_json::Value = c.post(&format!("/v1/providers/{}", tasks::enc(&name)), &json!({"secret": secret.trim()})).await?;
             println!("Stored the {name} credential in this machine's keystore.");
         }
+        Cmd::Chat { cmd } => match cmd {
+            ChatCmd::Post { body, to, room } => {
+                let m = chat::post(&c, to, room, &body).await?;
+                if json {
+                    return print_json(&m);
+                }
+                println!("posted to {}{}", m.room, if m.to_names.is_empty() { String::new() } else { format!(" for {}", m.to_names.join(", ")) });
+            }
+            ChatCmd::Read { room, limit } => {
+                let list = chat::read(&c, room.as_deref().unwrap_or("fleet"), limit).await?;
+                if json {
+                    return print_json(&list);
+                }
+                if list.is_empty() {
+                    println!("No messages.");
+                }
+                list.iter().for_each(|m| println!("{}", chat::line(m)));
+            }
+            ChatCmd::Unread { peek } => {
+                let (text, list) = chat::unread(&c, peek).await?;
+                if json {
+                    return print_json(&list);
+                }
+                match (list.is_empty(), c.identity().is_some()) {
+                    (true, _) => println!("Nothing unread."),
+                    (false, true) => println!("{text}"),
+                    (false, false) => list.iter().for_each(|m| println!("{} [{}]", chat::line(m), m.room)),
+                }
+            }
+            ChatCmd::Rooms => {
+                let rooms: Vec<wh_core::api::ChatRoom> = c.get("/v1/chat/rooms").await?;
+                if json {
+                    return print_json(&rooms);
+                }
+                rooms.iter().for_each(|r| println!("{}", chat::room_line(r, wh_core::now_ms())));
+            }
+        },
+        Cmd::Queue { cmd } => match cmd {
+            QueueCmd::Add { spec, machines, every_hours } => {
+                let j: Job = c.post("/v1/jobs", &json!({"kind": "idle", "name": spec.name, "repo": spec.repo, "instructions": spec.instructions, "agent": spec.agent, "machines": machines, "budget_tokens": spec.budget, "min_interval_s": (every_hours * 3600.0) as u64})).await?;
+                show_job(&j, json)?
+            }
+            QueueCmd::List => list_jobs(&c, "idle", None, json).await?,
+            QueueCmd::Run { id, on } => show_job(&c.post(&format!("/v1/jobs/{}/run", tasks::enc(&id)), &json!({"machine": on})).await?, json)?,
+            QueueCmd::Rm { id } => remove_job(&c, &id).await?,
+        },
+        Cmd::Schedule { cmd } => match cmd {
+            ScheduleCmd::Add { spec, on, when } => {
+                let j: Job = c.post("/v1/jobs", &json!({"kind": "schedule", "name": spec.name, "repo": spec.repo, "instructions": spec.instructions, "agent": spec.agent, "machines": [on], "budget_tokens": spec.budget, "when": when})).await?;
+                show_job(&j, json)?
+            }
+            ScheduleCmd::List { machine } => list_jobs(&c, "schedule", machine, json).await?,
+            ScheduleCmd::Run { id, on } => show_job(&c.post(&format!("/v1/jobs/{}/run", tasks::enc(&id)), &json!({"machine": on})).await?, json)?,
+            ScheduleCmd::Rm { id } => remove_job(&c, &id).await?,
+        },
+        Cmd::Job { cmd: JobCmd::Report { result } } => {
+            let _: serde_json::Value = c.post("/v1/jobs/report", &json!({"result": result})).await?;
+            println!("report received; stop now");
+        }
+        Cmd::Hook => chat::hook(&c).await,
         Cmd::Mcp => mcp::serve(c).await?,
         Cmd::Agents { cmd: AgentsCmd::Install } => agents::install()?,
         Cmd::Agents { cmd: AgentsCmd::Uninstall } => agents::uninstall()?,
@@ -483,5 +665,37 @@ async fn task(c: &Client, cmd: TaskCmd, json: bool) -> Result<()> {
             println!("{}", v["text"].as_str().unwrap_or_default());
         }
     }
+    Ok(())
+}
+
+fn show_job(j: &Job, json: bool) -> Result<()> {
+    if json {
+        return print_json(j);
+    }
+    println!("{}", chat::job_line(j, wh_core::now_ms()));
+    Ok(())
+}
+
+async fn list_jobs(c: &Client, kind: &str, machine: Option<String>, json: bool) -> Result<()> {
+    let want = machine.map(|m| m.to_lowercase());
+    let list: Vec<Job> = c.get::<Vec<Job>>("/v1/jobs").await?.into_iter().filter(|j| j.kind == kind && want.as_ref().is_none_or(|m| j.machine_names.iter().any(|n| n.to_lowercase() == *m))).collect();
+    if json {
+        return print_json(&list);
+    }
+    if list.is_empty() {
+        println!("Nothing {}.", if kind == "idle" { "in the idle queue" } else { "scheduled" });
+    }
+    for j in &list {
+        println!("{}", chat::job_line(j, wh_core::now_ms()));
+        if let Some(r) = j.runs.first().filter(|r| !r.result.is_empty()) {
+            println!("    last result: {}", fmt::clip(&r.result.replace('\n', " "), 200));
+        }
+    }
+    Ok(())
+}
+
+async fn remove_job(c: &Client, id: &str) -> Result<()> {
+    let _: serde_json::Value = c.delete(&format!("/v1/jobs/{}", tasks::enc(id))).await?;
+    println!("Removed {id}.");
     Ok(())
 }

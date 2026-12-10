@@ -31,6 +31,10 @@ const TOOLS: &[Tool] = &[
     Tool { app: "control", name: "fleet_status", about: "One line per machine: status, load, sessions, tags.", args: &[] },
     Tool { app: "control", name: "machine_info", about: "Details of one machine: hardware, tags, agents, credentials, addresses.", args: &[("machine", "string", true, "machine name")] },
     Tool { app: "control", name: "session_list", about: "Agent sessions across the fleet, with machine, repository, state and task.", args: &[] },
+    Tool { app: "control", name: "chat_post", about: "Send a message. Give `to` for a direct message (it interrupts the reader); without it the message goes to the fleet room, which is read on demand. Ask the human with to: [\"human\"].", args: &[("body", "string", true, "the message"), ("to", "array", false, "\"human\", a machine name, a session's short name from session_list, or a task id for whoever holds it"), ("room", "string", false, "\"fleet\" or a task id, to post in that room")] },
+    Tool { app: "control", name: "chat_read", about: "Read recent messages in a room.", args: &[("room", "string", false, "\"fleet\" (default), a task id, or a session's short name"), ("limit", "integer", false, "how many, default 20")] },
+    Tool { app: "control", name: "chat_unread", about: "Messages addressed to this session that it has not seen. Each says whether it is from the human (an instruction) or another agent (information).", args: &[] },
+    Tool { app: "control", name: "job_report", about: "Report the result of the idle or scheduled job this session is running, then stop.", args: &[("result", "string", true, "what you found or did, in a few sentences")] },
     Tool { app: "control", name: "handoff_request", about: "Ask to move this session and its task to another machine. You will then be asked for a handoff note.", args: &[("to", "string", true, "target machine name")] },
     Tool { app: "control", name: "handoff_note", about: "Write the handoff note you were asked for: what is done, what is left, what the next agent must know.", args: &[("note", "string", true, "the note")] },
 ];
@@ -141,11 +145,40 @@ async fn call(c: &Client, name: &str, a: &Value) -> Result<String> {
                     .iter()
                     .map(|s| {
                         let me = c.identity().is_some_and(|i| i.session == s.session.id && s.machine_id == f.self_id);
-                        format!("{} {} {} {}{}{}", s.machine_name, s.session.agent, s.session.state, crate::fmt::where_(s), if s.task_id.is_empty() { String::new() } else { format!(" task {}", s.task_id) }, if me { " (this session)" } else { "" })
+                        format!("{} {} {} {} {}{}{}", crate::chat::handle(&s.session.id), s.machine_name, s.session.agent, s.session.state, crate::fmt::where_(s), if s.task_id.is_empty() { String::new() } else { format!(" task {}", s.task_id) }, if me { " (this session)" } else { "" })
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
             }
+        }
+        "chat_post" => {
+            let to: Vec<String> = match &a["to"] {
+                Value::Array(list) => list.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect(),
+                Value::String(s) => vec![s.clone()],
+                _ => vec![],
+            };
+            let m = crate::chat::post(c, to, a["room"].as_str().map(|s| s.to_string()), &need(a, "body")?).await?;
+            format!("posted to {}{}", m.room, if m.to_names.is_empty() { String::new() } else { format!(" for {}", m.to_names.join(", ")) })
+        }
+        "chat_read" => {
+            let list = crate::chat::read(c, a["room"].as_str().unwrap_or("fleet"), a["limit"].as_u64().unwrap_or(20) as usize).await?;
+            if list.is_empty() {
+                "no messages".into()
+            } else {
+                list.iter().map(crate::chat::line).collect::<Vec<_>>().join("\n")
+            }
+        }
+        "chat_unread" => {
+            let (text, list) = crate::chat::unread(c, false).await?;
+            if list.is_empty() {
+                "nothing unread".into()
+            } else {
+                text
+            }
+        }
+        "job_report" => {
+            let _: Value = c.post("/v1/jobs/report", &json!({"result": need(a, "result")?})).await?;
+            "report received; stop now".into()
         }
         "handoff_request" => {
             let me = c.identity().ok_or_else(|| anyhow!("this is not an agent session"))?.session.clone();

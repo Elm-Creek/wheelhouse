@@ -420,8 +420,11 @@ async fn agents_ask_and_answer_across_machines_and_the_human_replies_to_both() {
 
     // Messages to the human wait for the human, on any machine.
     alfred.d().chat_post(&a, to("human", "may I delete the old branch?")).unwrap();
-    until("the request to reach batman", Duration::from_secs(5), || batman.d().chat_unread(None, false).unwrap().len() == 1).await;
-    assert_eq!(batman.d().chat_rooms().unwrap().iter().map(|x| x.unread).sum::<u64>(), 1);
+    until("the request to reach batman", Duration::from_secs(5), || batman.d().chat_unread(None, false).unwrap().iter().any(|m| m.body.contains("old branch"))).await;
+    // So did the notice that alfred's session had stopped for the human, in that session's room.
+    let waiting = batman.d().chat_unread(None, false).unwrap();
+    assert!(waiting.iter().any(|m| m.from_kind == "daemon" && m.body.starts_with("Waiting on you") && m.room.ends_with("block:aaaa1111")), "{waiting:?}");
+    assert_eq!(batman.d().chat_rooms().unwrap().iter().map(|x| x.unread).sum::<u64>(), 2);
     stop(vec![batman, alfred, robin]).await;
 }
 

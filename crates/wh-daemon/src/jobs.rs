@@ -462,7 +462,15 @@ async fn round(d: &Arc<Daemon>, watch: &mut HashMap<String, Watch>, busy_at: &mu
     // Runs in progress on this machine.
     let mine: Vec<&JobRun> = fold.runs.iter().filter(|r| r.machine == d.id && r.ended_ms == 0 && now.saturating_sub(r.started_ms) < MAX_RUN_MS).collect();
     for r in &mine {
-        let Some(j) = fold.jobs.get(&r.job) else { continue };
+        let Some(j) = fold.jobs.get(&r.job) else {
+            // The job was removed while it ran: stop the run and close its record.
+            if let Some(s) = sessions.iter().find(|s| wh_tasks::same_session(&s.id, &r.session)) {
+                let _ = d.sessions.stop(&s.id).await;
+            }
+            d.append(Author::daemon(), FINISHED, &RunEvent { run: r.id.clone(), state: "stopped".into(), reason: "the job was removed".into(), ..Default::default() })?;
+            tidy(d, &r.worktree).await;
+            continue;
+        };
         if r.state != "running" {
             // Claimed but never started: the daemon stopped in between.
             if now.saturating_sub(r.started_ms) > 120_000 {
@@ -483,9 +491,11 @@ async fn round(d: &Arc<Daemon>, watch: &mut HashMap<String, Watch>, busy_at: &mu
             if let Some(report) = report {
                 end("done", "", &report)?;
                 watch.remove(&r.id);
+                tidy(d, &r.worktree).await;
             } else if w.missing >= 3 && now.saturating_sub(r.started_ms) > 20_000 {
                 end("failed", "its session ended without a report", "")?;
                 watch.remove(&r.id);
+                tidy(d, &r.worktree).await;
             }
             continue;
         };
@@ -493,7 +503,8 @@ async fn round(d: &Arc<Daemon>, watch: &mut HashMap<String, Watch>, busy_at: &mu
         w.seen_working |= s.state == "working";
         let finished = if let Some(report) = report {
             Some(("done", String::new(), report))
-        } else if w.warned_at.is_some_and(|t| t.elapsed() > d.cfg.timing.job_grace) {
+        } else if w.warned_at.is_some_and(|t| t.elapsed() > d.cfg.timing.job_grace || (matches!(s.state.as_str(), "done" | "idle") && t.elapsed() > d.cfg.timing.job_check)) {
+            // Told to wrap up, and either it has, or its time to do so ran out.
             Some(("stopped", "token budget reached".to_string(), usage.last_text.clone()))
         } else if s.state == "failed" {
             Some(("failed", "the agent reported an error".to_string(), usage.last_text.clone()))
