@@ -246,10 +246,11 @@ impl Daemon {
             _ => [ti["file_path"].as_str(), ti["notebook_path"].as_str(), ti["url"].as_str(), ti["query"].as_str()].into_iter().flatten().next().map(|s| s.to_string()).unwrap_or_else(|| clip(&ti.to_string(), 300)),
         };
         // The exact command, whole; only what looks like a secret is masked.
+        let raw = if tool == "Bash" { raw } else { raw.strip_prefix(cwd).map(|p| p.trim_start_matches('/').to_string()).filter(|p| !p.is_empty()).unwrap_or(raw) };
         let action = clip(&redact(&raw), 2000);
         let task = self.task_of(session)?;
         let id = format!("A-{}", &wh_tasks::new_id()[2..]);
-        let repo = self.sessions_now.lock().unwrap().iter().find(|s| wh_tasks::same_session(&s.id, session)).map(|s| s.repo.clone()).unwrap_or_default();
+        let repo = self.sessions_now.lock().unwrap().iter().find(|s| wh_tasks::same_session(&s.id, session)).map(|s| s.repo.clone()).filter(|r| !r.is_empty()).unwrap_or_else(|| crate::usage::repo_of(cwd));
         self.append(Author::session(session), REQUESTED, &Requested { id: id.clone(), session: session.to_string(), agent: agent.to_string(), task: task.clone(), repo, tool: tool.to_string(), action: action.clone(), tier, why: why.clone() })?;
         if tier == 1 && self.rules()?.contains(&(self.id.clone(), block(session).to_string(), task)) {
             self.append(Author::daemon(), ANSWERED, &Answer { id, answer: "rule".into() })?;

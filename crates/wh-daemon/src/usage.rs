@@ -47,7 +47,7 @@ pub(crate) struct State {
 }
 
 /// The repository a directory belongs to: the name of the checkout, also for a worktree of it.
-fn repo_of(cwd: &str) -> String {
+pub(crate) fn repo_of(cwd: &str) -> String {
     let mut dir = Path::new(cwd);
     loop {
         let git = dir.join(".git");

@@ -608,7 +608,7 @@ async fn token_totals_match_the_agents_record_and_limits_steer_work() {
     alfred.d().agent_report("block:a1#7", "claude-code", &serde_json::json!({"transcript_path": path, "session_id": "s1"})).unwrap();
 
     // Exactly what the record holds: 400 in, 70 out, 2000 read from cache.
-    let want = wh_core::api::Tokens { input: 400, output: 70, cache_write: 0, cache_read: 2000 };
+    let want = wh_core::api::Tokens { input: 400, output: 70, cache_read: 2000, ..Default::default() };
     until("batman to show the session's tokens", Duration::from_secs(10), || batman.d().fleet_view().unwrap().sessions.iter().any(|s| s.session.id == "block:a1#7" && s.session.tokens == want)).await;
     let v = robin.d().usage_view().unwrap();
     let day: Vec<_> = v.days.iter().filter(|d| d.machine_name == "alfred").collect();

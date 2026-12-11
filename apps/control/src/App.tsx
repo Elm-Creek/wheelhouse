@@ -4,6 +4,8 @@ import { get, message, post } from "../../shared/api";
 import { ago, bytes, pct } from "../../shared/format";
 import { Chat } from "./Chat";
 import { Jobs } from "./Jobs";
+import { Alerts, Timeline, Usage, count, total } from "./Ops";
+import type { Alert, Approval } from "../../shared/types";
 import type { ChatRoom, Fleet, Handoff, Machine, MachineStatus, Session, SessionState } from "../../shared/types";
 
 // Status is never colour alone: every state has a glyph and a word.
@@ -22,6 +24,9 @@ const SESSION_STATE: Record<SessionState, { glyph: string; label: string }> = {
 };
 
 const STATE_ORDER: SessionState[] = ["working", "waiting", "done", "failed", "idle"];
+
+const TABS = ["fleet", "chat", "jobs", "usage", "alerts", "timeline"] as const;
+type Tab = (typeof TABS)[number];
 
 function Meter({ label, value, detail }: { label: string; value: number; detail: string }) {
   const v = Math.max(0, Math.min(100, value));
@@ -168,6 +173,9 @@ function SessionRow({ s, now, targets, sending, onSend }: { s: Session; now: num
           <span className="muted">–</span>
         )}
       </td>
+      <td className="num" title={s.tokens ? `${count(s.tokens.input)} in, ${count(s.tokens.output)} out, ${count(s.tokens.cache_write)} cache written, ${count(s.tokens.cache_read)} cache read${s.model ? ` · ${s.model}` : ""}` : "No usage record found for this session yet"}>
+        {total(s.tokens) > 0 ? count(total(s.tokens)) : "–"}
+      </td>
       <td className="num">{s.last_activity_ms > 0 ? `${ago(now - s.last_activity_ms)} ago` : "–"}</td>
       <td className="doing" title={s.msg || s.title}>
         <div>{s.msg || s.title}</div>
@@ -225,7 +233,8 @@ export function App() {
     }
   };
 
-  const [tab, setTab] = useState<"fleet" | "chat" | "jobs">(() => (location.hash === "#chat" ? "chat" : location.hash === "#jobs" ? "jobs" : "fleet"));
+  const [tab, setTab] = useState<Tab>(() => (TABS.includes(location.hash.slice(1) as Tab) ? (location.hash.slice(1) as Tab) : "fleet"));
+  const [attention, setAttention] = useState(0);
   const [unread, setUnread] = useState(0);
 
   useEffect(() => {
@@ -236,6 +245,9 @@ export function App() {
         .catch((e) => live && setError(message(e)));
       get<ChatRoom[]>("/v1/chat/rooms")
         .then((r) => live && setUnread(r.reduce((n, x) => n + x.unread, 0)))
+        .catch(() => {});
+      Promise.all([get<Alert[]>("/v1/alerts"), get<Approval[]>("/v1/approvals")])
+        .then(([a, p]) => live && setAttention(a.filter((x) => x.acked_ms === 0).length + p.length))
         .catch(() => {});
     };
     tick();
@@ -320,8 +332,21 @@ export function App() {
           <button role="tab" aria-selected={tab === "jobs"} onClick={() => setTab("jobs")}>
             Queue and schedules
           </button>
+          <button role="tab" aria-selected={tab === "usage"} onClick={() => setTab("usage")}>
+            Tokens and quota
+          </button>
+          <button role="tab" aria-selected={tab === "alerts"} onClick={() => setTab("alerts")}>
+            Alerts
+            {attention > 0 && <span className="badge">{attention}</span>}
+          </button>
+          <button role="tab" aria-selected={tab === "timeline"} onClick={() => setTab("timeline")}>
+            Timeline
+          </button>
         </div>
       )}
+      {machines.length > 0 && tab === "usage" && <Usage />}
+      {machines.length > 0 && tab === "alerts" && <Alerts />}
+      {machines.length > 0 && tab === "timeline" && <Timeline fleet={fleet!} />}
       {machines.length > 0 && tab === "chat" && <Chat fleet={fleet!} />}
       {machines.length > 0 && tab === "jobs" && <Jobs fleet={fleet!} />}
 
@@ -347,6 +372,7 @@ export function App() {
                       <th>Agent</th>
                       <th>Repository</th>
                       <th>Task</th>
+                      <th className="num">Tokens</th>
                       <th className="num">Last active</th>
                       <th>Doing</th>
                       <th>

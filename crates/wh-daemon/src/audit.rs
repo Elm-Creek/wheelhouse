@@ -176,9 +176,9 @@ fn describe(ev: &Event, names: &HashMap<String, String>) -> Option<(&'static str
         "handoff.failed" => ("handoff", format!("handoff failed: {}", clip(&s("error"), 200))),
         "chat.posted" => ("chat", format!("said in {}: {}", if s("room").starts_with("dm:") { "a direct message".to_string() } else { s("room") }, clip(&s("body"), 200))),
         "job.added" => ("job", format!("added job \"{}\"", s("name"))),
-        "job.removed" => ("job", format!("removed job {}", s("job"))),
-        "job.run.started" => ("job", format!("job {} started", s("job"))),
-        "job.run.finished" => ("job", format!("job {} {}{}", s("job"), s("state"), if s("reason").is_empty() { String::new() } else { format!(" ({})", s("reason")) })),
+        "job.removed" => ("job", format!("removed job {}", name(&[s("job"), s("id")].concat()))),
+        "job.run.started" => ("job", format!("job {} started", name(str_of(p, "run")))),
+        "job.run.finished" => ("job", format!("job {} {}{}", name(str_of(p, "run")), s("state"), if s("reason").is_empty() { String::new() } else { format!(" ({})", s("reason")) })),
         "alert.raised" => ("alert", format!("alert: {}", if s("title").is_empty() { s("text") } else { s("title") })),
         "alert.cleared" => ("alert", format!("alert cleared: {}", s("key").split(':').next().unwrap_or_default())),
         "alert.acked" => ("alert", "alert acknowledged".into()),
@@ -204,6 +204,16 @@ impl Daemon {
         let names: HashMap<String, String> = self.members().map(|m| m.all.iter().map(|(id, m)| (id.clone(), m.name.clone())).collect()).unwrap_or_default();
         let limit = if q.limit == 0 { 200 } else { q.limit.min(2000) };
         let events = self.store.recent("", SCAN)?;
+        // Jobs and their runs by name, so an entry reads "job \"Log review\" started".
+        let mut names = names;
+        for ev in events.iter().filter(|e| e.kind == "job.added" || e.kind == "job.run.claimed") {
+            let p: serde_json::Value = ev.payload_as().unwrap_or(serde_json::Value::Null);
+            if ev.kind == "job.added" {
+                names.insert(str_of(&p, "id").to_string(), format!("\"{}\"", str_of(&p, "name")));
+            } else if let Some(job) = names.get(str_of(&p, "job")).cloned() {
+                names.insert(str_of(&p, "run").to_string(), job);
+            }
+        }
         // Where each session works and which task it holds, learned from the events themselves.
         let mut repo_of: HashMap<(String, String), String> = HashMap::new();
         let mut task_of: HashMap<(String, String), String> = HashMap::new();
@@ -270,14 +280,14 @@ impl Daemon {
             "Bash" => {
                 let cmd = clip(&redact(str_of(ti, "command")), 400);
                 if !cmd.is_empty() {
-                    self.append(Author::session(session), COMMAND, &serde_json::json!({"cmd": cmd, "cwd": cwd}))?;
+                    self.append(Author::session(session), COMMAND, &serde_json::json!({"cmd": cmd, "cwd": cwd, "repo": crate::usage::repo_of(cwd)}))?;
                 }
             }
             "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
                 let path = [str_of(ti, "file_path"), str_of(ti, "notebook_path")].into_iter().find(|p| !p.is_empty()).unwrap_or_default();
                 if !path.is_empty() {
                     let shown = path.strip_prefix(cwd).map(|p| p.trim_start_matches('/')).filter(|p| !p.is_empty()).unwrap_or(path);
-                    self.append(Author::session(session), FILE, &serde_json::json!({"path": shown, "action": if tool == "Write" { "write" } else { "edit" }}))?;
+                    self.append(Author::session(session), FILE, &serde_json::json!({"path": shown, "action": if tool == "Write" { "write" } else { "edit" }, "repo": crate::usage::repo_of(cwd)}))?;
                 }
             }
             _ => {}

@@ -298,3 +298,171 @@ label.check {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---- usage, alerts, timeline ---- */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: end;
+}
+
+.quotas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 12px;
+}
+
+.quota header,
+.approval header,
+.alert header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.quota h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.quota .meter {
+  margin-top: 10px;
+}
+
+/* A limit meter keeps the sea colour; the "!" and the number say it is nearly full. */
+.meter.warn .meter-value,
+.meter.full .meter-value {
+  color: var(--amber);
+  font-weight: 650;
+}
+
+.meter.full .meter-value {
+  color: var(--red);
+}
+
+td.bar-cell {
+  width: 22%;
+  min-width: 80px;
+}
+
+.bar {
+  height: 8px;
+  min-width: 2px;
+  border-radius: 4px;
+  background: var(--sea-bright);
+}
+
+.approval,
+.alert {
+  margin-bottom: 10px;
+}
+
+.approval.tier-3 {
+  border-color: var(--red);
+}
+
+.approval.tier-2 {
+  border-color: var(--amber);
+}
+
+pre.command {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  background: var(--navy);
+  border: 1px solid var(--navy-line);
+  border-radius: 6px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.alert p {
+  margin: 6px 0 10px;
+  color: var(--fog);
+}
+
+.alert.is-seen {
+  opacity: 0.75;
+}
+
+.past-alerts {
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.timeline-filters label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--fog);
+}
+
+.timeline {
+  list-style: none;
+  padding: 4px 16px 12px;
+}
+
+.timeline h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  color: var(--fog);
+  font-weight: 600;
+}
+
+.timeline .entry {
+  display: grid;
+  grid-template-columns: 104px 170px 1fr auto;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--navy-line);
+  align-items: baseline;
+}
+
+.timeline time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--fog);
+}
+
+.timeline .who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline .what {
+  word-break: break-word;
+}
+
+.timeline .cat-command .what,
+.timeline .cat-file .what {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12.5px;
+}
+
+@media (max-width: 800px) {
+  .timeline .entry {
+    grid-template-columns: 104px 1fr;
+  }
+  .timeline .ctx {
+    grid-column: 2;
+  }
+}

@@ -159,3 +159,54 @@ and shows as "waiting on you".
 `agent_args` in `config.toml` adds arguments when a job starts an agent, for
 example `agent_args = { "claude-code" = ["--permission-mode", "acceptEdits"] }`.
 Without it an unattended agent stops at its first permission prompt.
+
+## How tokens, limits, alerts and the timeline work
+
+**Tokens.** Each daemon reads the agents' own records once a minute: Claude
+Code's session files under `~/.claude/projects` (each reply counted once,
+subagents included) and Codex's under `~/.codex/sessions`. Totals are kept
+per session, task, repository, machine and day; see `wheelhouse usage` or the
+"Tokens and quota" tab. The dollar figure is what the use would cost at API
+list prices, and is labelled an estimate; `[prices]` in `config.toml`
+overrides a model's rates.
+
+**Limits.** Claude Code reports its plan limits to its status line, so
+`wheelhouse agents install` wraps the status line: the wrapper passes the
+figures to the daemon and then runs the status line you had. Codex's limits
+come from its session records and from `codex app-server`, asked every ten
+minutes. Where neither has reported, the screen says "estimate" and shows
+observed use instead. "Send to" refuses a machine whose account is rate
+limited or signed out, `to: best` picks the one with most room, and the idle
+queue leaves a job for a roomier machine when its own is past 80 percent.
+
+**Alerts.** Raised for: a machine silent for two minutes, a failed session or
+task, a session waiting more than ten minutes, a scheduled job missed or
+failed, a limit past 80 percent, a disk past 90 percent, and an expired
+login. Each machine shows a desktop notification. For a phone, add
+
+    [notify]
+    kind = "ntfy"            # or "pushover", or "webhook"
+    url = "https://ntfy.sh/<your topic>"
+
+and try it with `wheelhouse notify test`. Pushover keys go in the keychain
+with `wheelhouse notify pushover`.
+
+**Failover.** A task marked auto-reassign (`wheelhouse task create
+--auto-reassign`, or the checkbox in Tasks) has its work copied to one other
+machine every fifteen minutes. When its machine goes silent the claim lapses,
+and a machine with matching tags resumes it in a new session from that copy,
+then raises an alert saying so.
+
+**Timeline.** Sessions, commands run, files changed, commits, task changes,
+handoffs, chat, jobs, alerts and approvals, from the signed event log:
+`wheelhouse timeline`, or the Timeline tab. Values that look like secrets are
+masked before a command is recorded.
+
+**Approvals.** When Claude Code stops for permission, the request is sorted
+into three tiers. Tier 1 (routine, inside the repository) can be allowed
+once or for the rest of the task. Tier 2 (outside the repository or on the
+network) and tier 3 (irreversible or sensitive, exact command shown) are
+answered one at a time, and no saved rule covers them. Answer in Control's
+Alerts tab or with `wheelhouse approve <id>` / `wheelhouse deny <id>`; the
+session's own machine presses the key. Only the human can answer.
+

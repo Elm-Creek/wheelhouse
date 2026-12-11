@@ -126,7 +126,7 @@ fn claude_lines(text: &str, per_message: &mut HashMap<String, (u64, String, Toke
         if model == "<synthetic>" {
             continue;
         }
-        let t = Tokens { input: get("input_tokens"), output: get("output_tokens"), cache_write: get("cache_creation_input_tokens"), cache_read: get("cache_read_input_tokens") };
+        let t = Tokens { input: get("input_tokens"), output: get("output_tokens"), cache_write: get("cache_creation_input_tokens"), cache_read: get("cache_read_input_tokens"), cache_write_1h: u["cache_creation"]["ephemeral_1h_input_tokens"].as_u64().unwrap_or(0) };
         per_message.insert(id, (ts_ms(&v), model, t));
     }
 }
@@ -197,12 +197,13 @@ pub fn codex_file(path: &Path) -> Option<FileUsage> {
                 let get = |k: &str| u[k].as_u64().unwrap_or(0);
                 // Codex counts cached input inside input; keep them apart as Claude Code does.
                 let cached = get("cached_input_tokens");
-                let now = Tokens { input: get("input_tokens").saturating_sub(cached), output: get("output_tokens"), cache_write: get("cache_write_input_tokens"), cache_read: cached };
+                let now = Tokens { input: get("input_tokens").saturating_sub(cached), output: get("output_tokens"), cache_write: get("cache_write_input_tokens"), cache_read: cached, cache_write_1h: 0 };
                 let d = Tokens {
                     input: now.input.saturating_sub(prev.input),
                     output: now.output.saturating_sub(prev.output),
                     cache_write: now.cache_write.saturating_sub(prev.cache_write),
                     cache_read: now.cache_read.saturating_sub(prev.cache_read),
+                    cache_write_1h: 0,
                 };
                 // A total that went down means the count started again; take it as it stands.
                 let d = if now.total() < prev.total() { now } else { d };
@@ -256,7 +257,9 @@ pub fn price(model: &str, table: &[(String, [f64; 4])]) -> Option<[f64; 4]> {
 }
 
 pub fn cost(t: &Tokens, p: [f64; 4]) -> f64 {
-    (t.input as f64 * p[0] + t.output as f64 * p[1] + t.cache_write as f64 * p[2] + t.cache_read as f64 * p[3]) / 1e6
+    // A cache write kept for an hour costs twice the input price; the table holds the five-minute price.
+    let hour = t.cache_write_1h.min(t.cache_write);
+    (t.input as f64 * p[0] + t.output as f64 * p[1] + (t.cache_write - hour) as f64 * p[2] + hour as f64 * p[0] * 2.0 + t.cache_read as f64 * p[3]) / 1e6
 }
 
 #[cfg(test)]
@@ -288,7 +291,7 @@ not json
 "#).unwrap();
         std::fs::write(dir.join("s1/subagents/agent-a.jsonl"), r#"{"type":"assistant","timestamp":"2026-12-10T10:00:03Z","message":{"id":"m9","model":"claude-y","usage":{"input_tokens":1,"output_tokens":2}}}"#).unwrap();
         let u = claude_file(&dir.join("s1.jsonl")).unwrap();
-        assert_eq!(u.total, Tokens { input: 11, output: 42, cache_write: 100, cache_read: 5 });
+        assert_eq!(u.total, Tokens { input: 11, output: 42, cache_write: 100, cache_read: 5, cache_write_1h: 0 });
         assert_eq!((u.session.as_str(), u.cwd.as_str(), u.model.as_str()), ("s1", "/r/a", "claude-x"));
         assert_eq!(u.days.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
@@ -306,7 +309,7 @@ not json
 {"timestamp":"2026-09-07T20:16:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":250,"cached_input_tokens":180,"output_tokens":20}}}}
 "#).unwrap();
         let u = codex_file(&f).unwrap();
-        assert_eq!(u.total, Tokens { input: 70, output: 20, cache_write: 0, cache_read: 180 });
+        assert_eq!(u.total, Tokens { input: 70, output: 20, cache_write: 0, cache_read: 180, cache_write_1h: 0 });
         assert_eq!((u.session.as_str(), u.cwd.as_str(), u.model.as_str()), ("abc", "/r/b", "gpt-x"));
         assert_eq!(u.points.len(), 2);
         assert!(u.rate_limits.is_some());
@@ -319,6 +322,6 @@ not json
         assert_eq!(price("claude-opus-5", &table).unwrap()[0], 10.0);
         assert_eq!(price("claude-haiku", &table).unwrap()[0], 1.0);
         assert!(price("gpt-x", &table).is_none());
-        assert_eq!(cost(&Tokens { input: 1_000_000, output: 500_000, cache_write: 0, cache_read: 0 }, [1.0, 2.0, 3.0, 4.0]), 2.0);
+        assert_eq!(cost(&Tokens { input: 1_000_000, output: 500_000, ..Default::default() }, [1.0, 2.0, 3.0, 4.0]), 2.0);
     }
 }

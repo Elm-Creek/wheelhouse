@@ -423,6 +423,9 @@ pub struct Tokens {
     pub cache_write: u64,
     #[serde(default)]
     pub cache_read: u64,
+    /// The part of `cache_write` kept for an hour, which is priced higher.
+    #[serde(default)]
+    pub cache_write_1h: u64,
 }
 
 impl Tokens {
@@ -434,6 +437,7 @@ impl Tokens {
         self.output += o.output;
         self.cache_write += o.cache_write;
         self.cache_read += o.cache_read;
+        self.cache_write_1h += o.cache_write_1h;
     }
     pub fn is_zero(&self) -> bool {
         self.total() == 0

@@ -55,6 +55,8 @@ export interface Session {
   branch: string;
   started_ms: number;
   last_activity_ms: number;
+  tokens?: Tokens;
+  model?: string;
   machine_id: string;
   machine_name: string;
   task_id: string;
@@ -178,4 +180,119 @@ export interface Job {
   runs: JobRun[];
   next_ms: number;
   missed: boolean;
+}
+
+export interface Tokens {
+  input: number;
+  output: number;
+  cache_write: number;
+  cache_read: number;
+}
+
+export interface UsageDay {
+  day: string;
+  repo: string;
+  agent: string;
+  model: string;
+  tokens: Tokens;
+  cost_usd: number | null;
+  machine: string;
+  machine_name: string;
+}
+
+export interface SessionUsage {
+  id: string;
+  agent_session: string;
+  agent: string;
+  model: string;
+  repo: string;
+  task: string;
+  tokens: Tokens;
+  cost_usd: number | null;
+  machine: string;
+  machine_name: string;
+  last_ms: number;
+}
+
+export interface QuotaWindow {
+  name: string;
+  used_pct: number;
+  resets_ms: number;
+}
+
+export interface Quota {
+  agent: string;
+  plan: string;
+  windows: QuotaWindow[];
+  source: "reported" | "estimate";
+  recent_5h: number;
+  recent_7d: number;
+  login: string;
+  limited: boolean;
+  ts_ms: number;
+  machine: string;
+  machine_name: string;
+}
+
+export interface TaskUsage {
+  task: string;
+  title: string;
+  tokens: Tokens;
+  cost_usd: number | null;
+  sessions: number;
+}
+
+export interface UsageView {
+  days: UsageDay[];
+  sessions: SessionUsage[];
+  tasks: TaskUsage[];
+  quota: Quota[];
+  now_ms: number;
+}
+
+export interface Alert {
+  key: string;
+  kind: string;
+  title: string;
+  detail: string;
+  machine: string;
+  machine_name: string;
+  session: string;
+  task: string;
+  raised_ms: number;
+  raised_by: string;
+  cleared_ms: number;
+  acked_ms: number;
+  id: string;
+}
+
+export interface Approval {
+  id: string;
+  machine: string;
+  machine_name: string;
+  session: string;
+  agent: string;
+  task: string;
+  repo: string;
+  tool: string;
+  action: string;
+  tier: 1 | 2 | 3;
+  why: string;
+  asked_ms: number;
+  answer: string;
+  answered_ms: number;
+}
+
+export interface AuditEntry {
+  id: string;
+  ts_ms: number;
+  machine: string;
+  machine_name: string;
+  kind: string;
+  category: string;
+  by: string;
+  session: string;
+  task: string;
+  repo: string;
+  text: string;
 }
