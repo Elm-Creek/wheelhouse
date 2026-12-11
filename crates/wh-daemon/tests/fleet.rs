@@ -922,6 +922,7 @@ async fn keys_are_listed_and_copied_without_a_value_ever_reaching_a_log() {
     assert_eq!(row(&robin, "id_deploy").unwrap().status, "missing");
 
     // Only the human copies a key. It goes from Alfred to Robin although the human is at Batman.
+    until("batman to have alfred's list", Duration::from_secs(15), || ["STRIPE_KEY", "id_deploy", "OPENAI_API_KEY"].iter().all(|k| row(&batman, k).is_some_and(|r| r.cells.len() == 3 && r.cells.iter().filter(|c| c.present).count() >= 1)) && row(&batman, "STRIPE_KEY").is_some_and(|r| r.cells.iter().filter(|c| c.present).count() == 2)).await;
     let view = batman.d().keys_view().unwrap();
     let at = view.machines.iter().position(|m| m.name == "alfred").unwrap();
     let id_of = |name: &str| view.rows.iter().find(|r| r.name == name).unwrap().cells[at].id.clone();
