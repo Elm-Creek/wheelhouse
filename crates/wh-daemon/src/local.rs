@@ -60,6 +60,9 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/notify/test", post(notify_test))
         .route("/v1/notify/pushover", post(notify_set))
         .route("/v1/agent/report", post(agent_report))
+        .route("/v1/log/scan", post(log_scan))
+        .route("/v1/keys", get(keys))
+        .route("/v1/keys/copy", post(key_copy))
         .route("/v1/drift", get(drift))
         .route("/v1/drift/diff", get(drift_diff))
         .route("/v1/drift/copy", post(drift_copy))
@@ -462,4 +465,21 @@ async fn drift_standard(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Jso
 
 async fn drift_profile(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<MarkBody>) -> Res<serde_json::Value> {
     user(d.drift_profile(&caller(&h), &b.key, b.on).map(|_| serde_json::json!({})))
+}
+
+async fn keys(State(d): State<Arc<Daemon>>) -> Res<wh_core::api::KeysView> {
+    user(d.keys_view())
+}
+
+async fn key_copy(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<crate::keys::CopyReq>) -> Res<serde_json::Value> {
+    user(d.key_copy(&caller(&h), &b).await.map(|_| serde_json::json!({})))
+}
+
+#[derive(Deserialize)]
+struct ScanBody {
+    needles: Vec<String>,
+}
+
+async fn log_scan(State(d): State<Arc<Daemon>>, Json(b): Json<ScanBody>) -> Res<serde_json::Value> {
+    user(d.log_scan(&b.needles).map(|(events, state, found)| serde_json::json!({"events": events, "state": state, "found": found})))
 }

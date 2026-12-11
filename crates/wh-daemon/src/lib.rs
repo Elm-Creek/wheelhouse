@@ -7,6 +7,7 @@ pub mod alerts;
 pub mod approvals;
 pub mod audit;
 pub mod drift;
+pub mod keys;
 pub mod config;
 mod failover;
 mod handoff;
@@ -107,6 +108,7 @@ pub struct Daemon {
     /// Token use and limits, as last read from the agents' records.
     pub(crate) usage: Mutex<usage::State>,
     pub(crate) drift: Mutex<drift::State>,
+    pub(crate) keys: Mutex<keys::State>,
     /// This daemon, for jobs that outlive the call that starts them.
     pub(crate) me: std::sync::Weak<Daemon>,
 }
@@ -250,6 +252,7 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
         job_wake: Notify::new(),
         usage: Mutex::new(Default::default()),
         drift: Mutex::new(Default::default()),
+        keys: Mutex::new(Default::default()),
         cfg,
     });
     daemon.reload_members()?;
@@ -281,6 +284,7 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     tasks.push(tokio::spawn(failover::watch(daemon.clone())));
     tasks.push(tokio::spawn(audit::commits(daemon.clone())));
     tasks.push(tokio::spawn(drift::watch(daemon.clone())));
+    tasks.push(tokio::spawn(keys::watch(daemon.clone())));
     Ok(Handle { daemon, tasks })
 }
 

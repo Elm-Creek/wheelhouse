@@ -31,6 +31,9 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/peer/v1/approve", post(approve))
         .route("/peer/v1/config/read", post(config_read).layer(DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route("/peer/v1/config/pull", post(config_pull))
+        .route("/peer/v1/keys/fingerprint-key", post(fingerprint_key))
+        .route("/peer/v1/keys/send", post(key_send))
+        .route("/peer/v1/keys/receive", post(key_receive))
         .route("/peer/v1/wip/{task}", post(wip_store).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(d)
@@ -122,6 +125,28 @@ async fn config_pull(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Byt
     let req: crate::drift::PullReq = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
     let hash = d.config_pull(&req).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     Ok(Json(serde_json::json!({"hash": hash})))
+}
+
+/// A fellow machine asks for the key that fingerprints are made with.
+async fn fingerprint_key(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/keys/fingerprint-key", &body)?;
+    Ok(Json(serde_json::json!({"key": d.fingerprint_key_share()})))
+}
+
+/// The human, on another machine, asked for a credential here to be copied to a third.
+async fn key_send(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/keys/send", &body)?;
+    let req: crate::keys::SendReq = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
+    d.key_send(&req).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({})))
+}
+
+/// A fellow machine hands over a credential the human asked to copy here.
+async fn key_receive(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/keys/receive", &body)?;
+    let parcel: crate::keys::Parcel = serde_json::from_slice(&body).map_err(|_| ApiErr(StatusCode::BAD_REQUEST, "damaged parcel".into()))?;
+    d.key_receive(&parcel).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({})))
 }
 
 async fn hello(State(d): State<Arc<Daemon>>) -> Json<Hello> {

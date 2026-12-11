@@ -393,3 +393,10 @@ mod tests {
         assert!(!proof_eq(&p, &pair_proof("K7QF-2M9X", "welcome", &["m", "n"])));
     }
 }
+
+/// A keyed hash of `data`, for fingerprints that mean nothing without the key.
+pub fn keyed_hash(key: &[u8], data: &[u8]) -> String {
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key).expect("hmac takes any key length");
+    mac.update(data);
+    hex::encode(mac.finalize().into_bytes())
+}

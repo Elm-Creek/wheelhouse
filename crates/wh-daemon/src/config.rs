@@ -38,6 +38,8 @@ pub struct Timing {
     pub wip_push: Duration,
     /// How often this machine's configuration is scanned for drift.
     pub drift: Duration,
+    /// How often this machine's credentials are listed.
+    pub keys: Duration,
 }
 
 impl Default for Timing {
@@ -61,6 +63,7 @@ impl Default for Timing {
             alert_check: Duration::from_secs(15),
             wip_push: Duration::from_secs(900),
             drift: Duration::from_secs(20),
+            keys: Duration::from_secs(60),
         }
     }
 }

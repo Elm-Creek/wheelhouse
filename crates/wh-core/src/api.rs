@@ -733,3 +733,50 @@ pub struct FileDiff {
     pub state: String,
     pub diff: String,
 }
+
+/// One credential on one machine. Never carries the value.
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct KeyEntry {
+    pub id: String,
+    /// "env", "dotenv", "login", "ssh" or "cloud".
+    pub kind: String,
+    pub name: String,
+    pub location: String,
+    pub modified_ms: u64,
+    /// Eight characters of a keyed hash of the value; empty when there is no value to read.
+    pub fingerprint: String,
+    pub status: String,
+    #[serde(default)]
+    pub expires_ms: u64,
+    #[serde(default)]
+    pub copyable: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct KeyCell {
+    pub present: bool,
+    pub id: String,
+    pub fingerprint: String,
+    pub modified_ms: u64,
+    pub status: String,
+    pub expires_ms: u64,
+    pub copyable: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct KeyRow {
+    pub kind: String,
+    pub name: String,
+    pub location: String,
+    /// One per machine that has reported, in the order of `KeysView.machines`.
+    pub cells: Vec<KeyCell>,
+    /// "same", "differs" (fingerprints differ) or "missing" (absent somewhere).
+    pub status: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct KeysView {
+    pub machines: Vec<DriftMachine>,
+    pub rows: Vec<KeyRow>,
+    pub now_ms: u64,
+}

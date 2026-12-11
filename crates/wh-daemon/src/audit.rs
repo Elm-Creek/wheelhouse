@@ -17,15 +17,17 @@ pub const COMMIT: &str = "audit.commit";
 /// How far back a search looks.
 const SCAN: usize = 50_000;
 
+/// Whether a setting's name says its value is a credential.
+pub(crate) fn secret_name(name: &str) -> bool {
+        let n = name.to_ascii_lowercase();
+        ["secret", "token", "password", "passwd", "pwd", "apikey", "api_key", "api-key", "auth", "credential", "private", "access_key", "access-key", "session_key", "cookie", "bearer", "signature"].iter().any(|w| n.contains(w)) || n.ends_with("_key") || n.ends_with("-key") || n == "key"
+    }
+
 /// Mask anything in `text` that looks like a secret, so it never enters the log:
 /// values of variables and flags whose names say they are secret, bearer tokens,
 /// credentials inside URLs, well-known key shapes, and long random-looking strings.
 pub fn redact(text: &str) -> String {
     const MASK: &str = "[redacted]";
-    let secret_name = |name: &str| {
-        let n = name.to_ascii_lowercase();
-        ["secret", "token", "password", "passwd", "pwd", "apikey", "api_key", "api-key", "auth", "credential", "private", "access_key", "access-key", "session_key", "cookie", "bearer", "signature"].iter().any(|w| n.contains(w)) || n.ends_with("_key") || n.ends_with("-key") || n == "key"
-    };
     let looks_random = |w: &str| {
         let core = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
         if core.len() < 24 || core.contains('/') && core.starts_with('/') {
@@ -188,6 +190,7 @@ fn describe(ev: &Event, names: &HashMap<String, String>) -> Option<(&'static str
         "drift.copied" => ("config", format!("copied {} from {} to {}{}", s("key"), name(&s("from")), name(&s("to")), if s("why") == "profile" { " (sync profile)" } else { "" })),
         "drift.standard" => ("config", if s("machine").is_empty() { format!("cleared the standard for {}", s("key")) } else { format!("marked {}'s copy of {} as the standard", name(&s("machine")), s("key")) }),
         "drift.profile" => ("config", format!("{} {} the sync profile", if p["on"] == true { "added" } else { "removed" }, if p["on"] == true { format!("{} to", s("key")) } else { format!("{} from", s("key")) })),
+        "key.copied" => ("key", format!("copied the key {} ({}) from {} to {}", s("name"), s("location"), name(&s("from")), name(&s("to")))),
         "alert.raised" => ("alert", format!("alert: {}", if s("title").is_empty() { s("text") } else { s("title") })),
         "alert.cleared" => ("alert", format!("alert cleared: {}", s("key").split(':').next().unwrap_or_default())),
         "alert.acked" => ("alert", "alert acknowledged".into()),
@@ -370,5 +373,28 @@ mod tests {
         for plain in ["cargo test -p wh-daemon --test fleet", "git commit -m 'Add the audit timeline'", "ls -la /Users/chris/Code/wheelhouse/crates/wh-daemon/src", "npm install --save-dev typescript@5.4.2", "git checkout 5edbeac", "rm -rf node_modules/.cache/babel-loader"] {
             assert_eq!(redact(plain), plain);
         }
+    }
+}
+
+impl Daemon {
+    /// Look for the given strings in everything this machine holds of the fleet's
+    /// log and shared state. For checking, with planted test values, that no
+    /// secret was ever recorded. Returns (events searched, state entries searched, where found).
+    pub fn log_scan(&self, needles: &[String]) -> Result<(usize, usize, Vec<String>)> {
+        let needles: Vec<&String> = needles.iter().filter(|n| n.len() >= 6).collect();
+        let events = self.store.recent("", usize::MAX / 2)?;
+        let state = self.store.state_all()?;
+        let mut found = Vec::new();
+        for ev in &events {
+            if needles.iter().any(|n| ev.payload.get().contains(n.as_str())) {
+                found.push(format!("event {} ({})", ev.id, ev.kind));
+            }
+        }
+        for (e, _) in &state {
+            if needles.iter().any(|n| e.value.get().contains(n.as_str())) {
+                found.push(format!("shared state \"{}\" from {}", e.key, e.origin.chars().take(8).collect::<String>()));
+            }
+        }
+        Ok((events.len(), state.len(), found))
     }
 }

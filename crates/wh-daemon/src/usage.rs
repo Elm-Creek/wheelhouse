@@ -62,6 +62,17 @@ impl State {
     }
 }
 
+/// The checkout a directory is inside, if any.
+pub(crate) fn repo_root(cwd: &str) -> Option<PathBuf> {
+    let mut dir = Path::new(cwd);
+    loop {
+        if dir.join(".git").is_dir() {
+            return Some(dir.to_path_buf());
+        }
+        dir = dir.parent()?;
+    }
+}
+
 /// The repository a directory belongs to: the name of the checkout, also for a worktree of it.
 pub(crate) fn repo_of(cwd: &str) -> String {
     let mut dir = Path::new(cwd);

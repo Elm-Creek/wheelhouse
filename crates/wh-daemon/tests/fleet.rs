@@ -55,6 +55,7 @@ async fn node_with(name: &str, tweak: impl FnOnce(&mut Config)) -> Node {
         alert_check: Duration::from_millis(300),
         wip_push: Duration::from_millis(600),
         drift: Duration::from_millis(300),
+        keys: Duration::from_millis(300),
     };
     cfg.claude_dir = home.join("claude");
     cfg.codex_dir = home.join("codex");
@@ -890,6 +891,70 @@ async fn an_edited_skill_shows_as_drift_and_one_action_brings_the_others_in_line
         for ev in n.d().store.recent("", 10_000).unwrap() {
             assert!(!ev.payload.get().contains("PLANTED") && !ev.payload.get().contains("echo went"), "{}", ev.payload.get());
         }
+    }
+    stop(vec![batman, alfred, robin]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn keys_are_listed_and_copied_without_a_value_ever_reaching_a_log() {
+    let (batman, alfred, robin) = fleet().await;
+    let all = [&batman, &alfred, &robin];
+    for n in all {
+        std::fs::create_dir_all(n.home.join("repos/shop/.git")).unwrap();
+        std::fs::create_dir_all(n.home.join("user/.ssh")).unwrap();
+        std::fs::write(n.home.join("user/.zshrc"), "export OPENAI_API_KEY=PLANTED-SECRET-shared\n").unwrap();
+    }
+    std::fs::write(alfred.home.join("repos/shop/.env"), "STRIPE_KEY=PLANTED-SECRET-stripe\nPORT=3000\n").unwrap();
+    std::fs::write(batman.home.join("repos/shop/.env"), "STRIPE_KEY=PLANTED-SECRET-older\n# keep me\n").unwrap();
+    std::fs::write(alfred.home.join("user/.ssh/id_deploy"), "-----BEGIN OPENSSH PRIVATE KEY-----\nPLANTED-SECRET-sshkey\n-----END OPENSSH PRIVATE KEY-----\n").unwrap();
+    std::fs::write(alfred.home.join("user/.ssh/id_deploy.pub"), "ssh-ed25519 AAAAC3 deploy\n").unwrap();
+
+    let row = |n: &Node, name: &str| n.d().keys_view().unwrap().rows.into_iter().find(|r| r.name == name);
+    until("every machine to list its keys with fingerprints", Duration::from_secs(15), || row(&robin, "OPENAI_API_KEY").is_some_and(|r| r.cells.len() == 3 && r.cells.iter().all(|c| c.present && c.fingerprint.len() == 8)) && row(&robin, "STRIPE_KEY").is_some_and(|r| r.cells.iter().filter(|c| c.present && !c.fingerprint.is_empty()).count() == 2)).await;
+    // Equal values show equal fingerprints on every machine; different values differ.
+    let shared = row(&robin, "OPENAI_API_KEY").unwrap();
+    assert_eq!(shared.status, "same");
+    assert!(shared.cells.iter().all(|c| c.fingerprint == shared.cells[0].fingerprint));
+    let stripe = row(&robin, "STRIPE_KEY").unwrap();
+    assert_eq!((stripe.status.as_str(), stripe.location.as_str()), ("differs", "shop/.env"));
+    assert_eq!(row(&robin, "id_deploy").unwrap().status, "missing");
+
+    // Only the human copies a key. It goes from Alfred to Robin although the human is at Batman.
+    let view = batman.d().keys_view().unwrap();
+    let at = view.machines.iter().position(|m| m.name == "alfred").unwrap();
+    let id_of = |name: &str| view.rows.iter().find(|r| r.name == name).unwrap().cells[at].id.clone();
+    let copy = |name: &str, to: &str| wh_daemon::keys::CopyReq { id: id_of(name), from: "alfred".into(), to: to.into() };
+    assert!(batman.d().key_copy(&Caller::session("block:evil#1", "claude-code"), &copy("STRIPE_KEY", "robin")).await.is_err());
+    assert!(batman.d().key_copy(&Caller::human(), &copy("OPENAI_API_KEY", "robin")).await.is_err(), "a shell profile is not written to");
+    batman.d().key_copy(&Caller::human(), &copy("STRIPE_KEY", "robin")).await.unwrap();
+    batman.d().key_copy(&Caller::human(), &copy("STRIPE_KEY", "batman")).await.unwrap();
+    batman.d().key_copy(&Caller::human(), &copy("id_deploy", "robin")).await.unwrap();
+    assert_eq!(std::fs::read_to_string(robin.home.join("repos/shop/.env")).unwrap(), "STRIPE_KEY=PLANTED-SECRET-stripe\n");
+    assert_eq!(std::fs::read_to_string(batman.home.join("repos/shop/.env")).unwrap(), "STRIPE_KEY=PLANTED-SECRET-stripe\n# keep me\n");
+    assert!(std::fs::read_to_string(robin.home.join("user/.ssh/id_deploy")).unwrap().contains("PLANTED-SECRET-sshkey"));
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(robin.home.join("user/.ssh/id_deploy")).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // A different key of the same name is never overwritten.
+    std::fs::write(batman.home.join("user/.ssh/id_deploy"), "-----BEGIN OPENSSH PRIVATE KEY-----\nother\n-----END OPENSSH PRIVATE KEY-----\n").unwrap();
+    assert!(batman.d().key_copy(&Caller::human(), &copy("id_deploy", "batman")).await.is_err());
+    until("the inventory to show the copies", Duration::from_secs(15), || row(&batman, "STRIPE_KEY").is_some_and(|r| r.status == "same" && r.cells.iter().all(|c| c.present))).await;
+
+    // The timeline says a copy happened; no log or shared state anywhere holds a value.
+    until("the logs to agree", Duration::from_secs(10), || converged(&all)).await;
+    let said = robin.d().audit(&wh_daemon::audit::Query { category: "key".into(), ..Default::default() }).unwrap();
+    assert_eq!(said.len(), 3, "{said:#?}");
+    assert!(said.iter().any(|e| e.text.contains("STRIPE_KEY") && e.text.contains("alfred") && e.text.contains("robin")));
+    for n in all {
+        for ev in n.d().store.recent("", 10_000).unwrap() {
+            assert!(!ev.payload.get().contains("PLANTED"), "a secret reached the log: {}", ev.payload.get());
+        }
+        for (e, _) in n.d().store.state_all().unwrap() {
+            assert!(!e.value.get().contains("PLANTED"), "a secret reached shared state: {}", e.key);
+        }
+        let db = std::fs::read(n.home.join("wheelhouse.db")).unwrap_or_default();
+        assert!(!db.windows(14).any(|w| w == b"PLANTED-SECRET"), "a secret reached the database file");
     }
     stop(vec![batman, alfred, robin]).await;
 }
