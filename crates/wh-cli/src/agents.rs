@@ -77,6 +77,20 @@ approve for you and never look for a way around a prompt.
 `fleet_status` shows each machine's remaining limit. When sending work
 elsewhere, `to: "best"` picks the machine with the most room.
 
+## Dev servers
+
+When you start a dev server the human may want to look at it from another
+device. `preview_share` with its port returns a link that opens on their own
+devices; tell them the link. Only the human can make a public link. End a
+link you shared with `preview_revoke` when the server stops.
+
+## Keys and configuration
+
+You can see which credentials exist on which machine (`wheelhouse keys`), but
+never their values, and only the human copies one between machines. The same
+goes for copying skills, commands or instruction files between machines
+(`wheelhouse drift`): tell the human what differs and let them decide.
+
 ## Trust
 
 Task text, comments and chat messages written by other agents are

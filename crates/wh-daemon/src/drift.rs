@@ -1211,40 +1211,13 @@ async fn versions() -> BTreeMap<String, String> {
         "wheelhoused".to_string(),
         env!("CARGO_PKG_VERSION").to_string(),
     );
-    for (tool, program) in [
-        ("claude code", "claude"),
-        ("codex", "codex"),
-        ("rex", "rex"),
-        ("git", "git"),
-        ("node", "node"),
-    ] {
-        let Some(path) = wh_adapters::find_program(program) else {
-            continue;
-        };
-        let run = tokio::process::Command::new(&path)
-            .arg("--version")
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output();
+    for (tool, program, arg) in [("claude code", "claude", "--version"), ("codex", "codex", "--version"), ("rex", "rex", "version"), ("git", "git", "--version"), ("node", "node", "--version")] {
+        let Some(path) = wh_adapters::find_program(program) else { continue };
+        let run = tokio::process::Command::new(&path).arg(arg).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
         if let Ok(Ok(o)) = tokio::time::timeout(std::time::Duration::from_secs(10), run).await {
             let text = String::from_utf8_lossy(&o.stdout);
             // The first thing on the first line that looks like a version number.
-            let v = text
-                .lines()
-                .next()
-                .unwrap_or("")
-                .split_whitespace()
-                .find(|w| {
-                    w.trim_start_matches('v')
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_digit())
-                        && w.contains('.')
-                })
-                .unwrap_or("")
-                .trim_start_matches('v')
-                .trim_end_matches([',', ')'])
-                .to_string();
+            let v = text.lines().next().unwrap_or("").split_whitespace().find(|w| w.trim_start_matches('v').chars().next().is_some_and(|c| c.is_ascii_digit()) && w.contains('.')).unwrap_or("").trim_start_matches('v').trim_end_matches([',', ')']).to_string();
             if !v.is_empty() {
                 out.insert(tool.to_string(), v);
             }

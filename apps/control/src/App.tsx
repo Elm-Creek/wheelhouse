@@ -5,6 +5,7 @@ import { ago, bytes, pct } from "../../shared/format";
 import { Chat } from "./Chat";
 import { Jobs } from "./Jobs";
 import { Alerts, Timeline, Usage, count, total } from "./Ops";
+import { Drift, Keys, Previews } from "./Config";
 import type { Alert, Approval } from "../../shared/types";
 import type { ChatRoom, Fleet, Handoff, Machine, MachineStatus, Session, SessionState } from "../../shared/types";
 
@@ -25,7 +26,7 @@ const SESSION_STATE: Record<SessionState, { glyph: string; label: string }> = {
 
 const STATE_ORDER: SessionState[] = ["working", "waiting", "done", "failed", "idle"];
 
-const TABS = ["fleet", "chat", "jobs", "usage", "alerts", "timeline"] as const;
+const TABS = ["fleet", "chat", "jobs", "usage", "alerts", "timeline", "drift", "keys", "previews"] as const;
 type Tab = (typeof TABS)[number];
 
 function Meter({ label, value, detail }: { label: string; value: number; detail: string }) {
@@ -342,8 +343,20 @@ export function App() {
           <button role="tab" aria-selected={tab === "timeline"} onClick={() => setTab("timeline")}>
             Timeline
           </button>
+          <button role="tab" aria-selected={tab === "drift"} onClick={() => setTab("drift")}>
+            Drift
+          </button>
+          <button role="tab" aria-selected={tab === "keys"} onClick={() => setTab("keys")}>
+            Keys
+          </button>
+          <button role="tab" aria-selected={tab === "previews"} onClick={() => setTab("previews")}>
+            Preview links
+          </button>
         </div>
       )}
+      {machines.length > 0 && tab === "drift" && <Drift />}
+      {machines.length > 0 && tab === "keys" && <Keys />}
+      {machines.length > 0 && tab === "previews" && <Previews />}
       {machines.length > 0 && tab === "usage" && <Usage />}
       {machines.length > 0 && tab === "alerts" && <Alerts />}
       {machines.length > 0 && tab === "timeline" && <Timeline fleet={fleet!} />}

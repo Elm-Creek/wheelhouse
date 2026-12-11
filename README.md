@@ -210,3 +210,48 @@ answered one at a time, and no saved rule covers them. Answer in Control's
 Alerts tab or with `wheelhouse approve <id>` / `wheelhouse deny <id>`; the
 session's own machine presses the key. Only the human can answer.
 
+## How drift, keys and preview links work
+
+**Drift.** Every twenty seconds each daemon lists what its machine has for
+Claude Code and Codex: skills, hook scripts and the hooks in settings,
+commands, subagents, MCP servers, settings files and instruction files, plus
+the versions of Claude Code, Codex, Rex, git, node and the daemon, and how
+often each skill was used in thirty days. Items are compared by a hash of
+their content, taken with the home folder's path replaced so that two
+accounts with different names still match. `wheelhouse drift`, or the Drift
+tab, shows the matrix; `drift diff <item> <machine> <machine>` shows what
+differs, with values inside `env` and `headers` hidden.
+
+`drift copy <item> --from <machine>` replaces the others' copies; what was
+replaced is kept under `replaced/` in each machine's data folder. Skills,
+commands, subagents and instruction files can be copied. Settings, hooks and
+MCP entries are shown and compared but changed by hand, because they hold
+paths and credentials particular to a machine. `drift profile add <item>`
+keeps an item identical everywhere: a change on one machine follows to the
+others, and a change on two at once raises an alert instead of overwriting
+either. `drift standard <item> <machine>` names the copy the others follow.
+
+**Keys.** `wheelhouse keys`, or the Keys tab, lists what exists where:
+credential-like names exported by shell profiles, `.env` entries per
+repository, agent and tool logins, SSH keys and cloud profiles, with where
+each is, when it changed, and whether a login has expired. The eight
+characters beside an entry are a fingerprint, a keyed hash under a key only
+the fleet's machines hold: the same fingerprint on two machines means the
+same value. Values are never written to the log, synced or shown.
+`keys copy <name> --from <machine> --to <machine>` sends one `.env` entry,
+SSH key or AWS profile straight from one daemon to the other, and the
+timeline records only that it happened. `wheelhouse log scan` searches the
+whole log and shared state for strings you give it, to check with planted
+test values that nothing leaked.
+
+**Preview links.** A server that a session starts shows up under
+`wheelhouse preview` and in the Preview links tab within ten seconds.
+"Share on private network" publishes it with Tailscale Serve for your own
+devices; "Share publicly" uses Tailscale Funnel for anyone with the link,
+ends after 24 hours unless told otherwise, and can ask for a password.
+Requests pass through a gate in the daemon, which is where the end time, the
+password and revocation are enforced and where "who opened it" comes from, so
+a revoked link stops at once. Funnel must be allowed for the machine in the
+tailnet's policy, and allows three public links per machine. Agents can
+share on the private network; only the human shares publicly.
+

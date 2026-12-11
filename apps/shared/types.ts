@@ -296,3 +296,99 @@ export interface AuditEntry {
   repo: string;
   text: string;
 }
+
+export interface FleetMachineRef {
+  id: string;
+  name: string;
+  online: boolean;
+  reported: boolean;
+}
+
+export interface DriftCell {
+  machine: string;
+  hash: string;
+  modified_ms: number;
+  size: number;
+  uses: number;
+}
+
+export interface DriftRow {
+  key: string;
+  kind: string;
+  agent: string;
+  name: string;
+  cells: DriftCell[];
+  status: "same" | "differs" | "missing";
+  standard: string;
+  in_profile: boolean;
+  copyable: boolean;
+  conflict: string;
+}
+
+export interface DriftView {
+  machines: FleetMachineRef[];
+  rows: DriftRow[];
+  versions: { tool: string; cells: string[]; differs: boolean }[];
+  now_ms: number;
+}
+
+export interface FileDiff {
+  path: string;
+  state: string;
+  diff: string;
+}
+
+export interface KeyCell {
+  present: boolean;
+  id: string;
+  fingerprint: string;
+  modified_ms: number;
+  status: string;
+  expires_ms: number;
+  copyable: boolean;
+}
+
+export interface KeyRow {
+  kind: string;
+  name: string;
+  location: string;
+  cells: KeyCell[];
+  status: "same" | "differs" | "missing";
+}
+
+export interface KeysView {
+  machines: FleetMachineRef[];
+  rows: KeyRow[];
+  now_ms: number;
+}
+
+export interface Port {
+  machine: string;
+  machine_name: string;
+  port: number;
+  pid: number;
+  command: string;
+  local_only: boolean;
+  session: string;
+  task: string;
+  repo: string;
+}
+
+export interface Preview {
+  id: string;
+  machine: string;
+  machine_name: string;
+  port: number;
+  public: boolean;
+  url: string;
+  expires_ms: number;
+  password: boolean;
+  session: string;
+  task: string;
+  repo: string;
+  shared_ms: number;
+  shared_by: string;
+  opened: { who: string; count: number; last_ms: number }[];
+  ended_ms: number;
+  ended_why: string;
+}

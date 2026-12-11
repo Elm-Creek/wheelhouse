@@ -466,3 +466,99 @@ pre.command {
     grid-column: 2;
   }
 }
+
+/* ---- drift, keys, preview links ---- */
+table.matrix td {
+  vertical-align: top;
+}
+
+.version {
+  font-weight: 600;
+}
+
+/* Versions are told apart by their letter; the tint only helps the eye along a row. */
+.version.v0 {
+  color: var(--sea-bright);
+}
+.version.v1 {
+  color: var(--paper);
+}
+.version.v2,
+.version.v3 {
+  color: var(--fog);
+}
+
+.row-actions {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  max-width: 240px;
+}
+
+tr.confirm-row td {
+  background: var(--navy);
+  border-left: 3px solid var(--sea-bright);
+}
+
+.diff-panel h4 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+}
+
+pre.diff {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 420px;
+  overflow: auto;
+  background: var(--navy);
+  border: 1px solid var(--navy-line);
+  border-radius: 6px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Added and removed lines carry + and -; status colours stay for status. */
+pre.diff .add {
+  color: var(--sea-bright);
+}
+pre.diff .del {
+  color: var(--fog);
+}
+pre.diff .hunk {
+  color: var(--fog);
+}
+
+code.fingerprint {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: 0.04em;
+}
+
+.link {
+  margin-bottom: 10px;
+}
+
+.link header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.link.is-public {
+  border-color: var(--amber);
+}
+
+.link-url {
+  margin: 8px 0 4px;
+  font-size: 15px;
+  word-break: break-all;
+}
+
+label.check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}

@@ -1040,6 +1040,7 @@ async fn a_dev_server_is_shared_through_a_link_that_stops_working_when_revoked()
     assert!(http.get(&public.url).basic_auth("", Some("PLANTED-SECRET-linkpw")).send().await.is_err(), "a revoked link no longer answers");
     assert_eq!(http.get(&private.url).send().await.unwrap().status(), 200, "the other link is untouched");
     alfred.d().preview_revoke(&me, &private.id).await.unwrap();
+    assert!(alfred.d().previews(true).unwrap().iter().any(|p| p.id == private.id && p.ended_ms > 0 && p.opened.iter().any(|o| o.who == "100.64.0.9")), "who opened it is kept after it ends");
     assert!(http.get(&private.url).send().await.is_err());
 
     // A link with an end time stops by itself.

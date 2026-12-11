@@ -148,6 +148,9 @@ struct Revoked {
     id: String,
     #[serde(default)]
     reason: String,
+    /// Who had opened the link by the time it ended.
+    #[serde(default)]
+    opened: Vec<Opener>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -447,6 +450,10 @@ impl Daemon {
                 }
             }
             let Some(s) = owner else { continue };
+            // The agent's own listeners and this daemon are not dev servers.
+            if at == pid || command.starts_with("wheelhoused") {
+                continue;
+            }
             let task = board
                 .as_ref()
                 .and_then(|b| {
@@ -541,8 +548,8 @@ impl Daemon {
         Ok(out)
     }
 
-    fn shares(&self) -> Result<Vec<(Shared, wh_core::event::Event, Option<(String, u64)>)>> {
-        let mut out: Vec<(Shared, wh_core::event::Event, Option<(String, u64)>)> = Vec::new();
+    fn shares(&self) -> Result<Vec<(Shared, wh_core::event::Event, Option<(String, u64, Vec<Opener>)>)>> {
+        let mut out: Vec<(Shared, wh_core::event::Event, Option<(String, u64, Vec<Opener>)>)> = Vec::new();
         for ev in self.store.events_by_kind("preview.")? {
             if ev.kind == SHARED {
                 if let Ok(s) = ev.payload_as::<Shared>() {
@@ -552,7 +559,7 @@ impl Daemon {
                 if let Ok(r) = ev.payload_as::<Revoked>() {
                     let at = wh_core::clock::id_ms(&ev.id).unwrap_or(0);
                     if let Some(x) = out.iter_mut().find(|x| x.0.id == r.id && x.2.is_none()) {
-                        x.2 = Some((r.reason, at));
+                        x.2 = Some((r.reason, at, r.opened));
                     }
                 }
             }
@@ -592,7 +599,7 @@ impl Daemon {
                     .find(|m| m.id == s.machine)
                     .map(|m| m.name.clone())
                     .unwrap_or_default(),
-                opened: opens.get(&s.id).cloned().unwrap_or_default(),
+                opened: revoked.as_ref().map(|r| r.2.clone()).filter(|o| !o.is_empty()).or_else(|| opens.get(&s.id).cloned()).unwrap_or_default(),
                 id: s.id,
                 machine: s.machine,
                 port: s.port,
@@ -827,6 +834,7 @@ impl Daemon {
         if revoked.is_some() {
             return Ok(());
         }
+        let opened: Vec<Opener> = self.preview.lock().unwrap().gates.get(&s.id).map(|g| g.rule.opens.lock().unwrap().iter().map(|(who, (count, last))| Opener { who: who.clone(), count: *count, last_ms: *last }).collect()).unwrap_or_default();
         self.gate_close(&s.id);
         let withdrawn = self.exposer.withdraw(s.public, s.outside).await;
         let mut kept = self.gate_secrets();
@@ -845,10 +853,7 @@ impl Daemon {
         self.append(
             author,
             REVOKED,
-            &Revoked {
-                id: s.id.clone(),
-                reason: why.to_string(),
-            },
+            &Revoked { id: s.id.clone(), reason: why.to_string(), opened },
         )?;
         if let Err(e) = withdrawn {
             // The gate is closed, so the link is dead either way; the network entry is clutter.
