@@ -215,8 +215,8 @@ export function Drift() {
                               {r.kind === "skill" && ` · used ${c.uses}× in 30 days`}
                             </div>
                             {r.copyable && r.status !== "same" && (
-                              <button className="quiet" disabled={busy} onClick={() => setConfirm({ key: r.key, from: c.machine })}>
-                                Use this one everywhere
+                              <button disabled={busy} onClick={() => setConfirm({ key: r.key, from: c.machine })}>
+                                {r.status === "differs" ? "Copy this version to the others" : "Copy to the others"}
                               </button>
                             )}
                           </>
