@@ -184,6 +184,17 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     let ks = keystore::open(&cfg.keystore, &cfg.home)?;
     let db_key = keystore::get_or_create(ks.as_ref(), "db-key", || hex::encode(wh_core::random_bytes::<32>())).context("database key")?;
     let sign_key = keystore::get_or_create(ks.as_ref(), "signing-key", || MachineKey::generate().to_hex()).context("signing key")?;
+    // Read every other secret now, while nothing is being served: the keychain
+    // may stop to ask the person for permission, and it must not do that later
+    // on a thread that is answering requests.
+    let mut later = vec![keys::FP_ITEM.to_string(), "notify-pushover-token".into(), "notify-pushover-user".into()];
+    later.extend(wh_adapters::links::PROVIDERS[1..].iter().map(|p| format!("provider-{p}")));
+    for item in later {
+        tracing::debug!("reading {item} from the {}", ks.name());
+        if let Err(e) = ks.get(&item) {
+            tracing::warn!("{item} cannot be read from the {}: {e:#}", ks.name());
+        }
+    }
     let key = MachineKey::from_hex(&sign_key)?;
     let id = key.machine_id();
     let store = Store::open(&wh_core::paths::database(&cfg.home), Some(&db_key))?;

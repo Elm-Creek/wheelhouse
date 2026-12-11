@@ -101,16 +101,56 @@ impl Keystore for Keychain {
     }
 }
 
+/// A keystore that asks the store beneath it for each item once and
+/// remembers the answer, a refusal included. The keychain can stop to ask the
+/// person for permission, and a read that waits on them must not happen in
+/// the middle of serving requests: the daemon reads what it needs as it
+/// starts, and every later read is answered from memory.
+pub struct Remembered {
+    inner: Box<dyn Keystore>,
+    seen: std::sync::Mutex<std::collections::HashMap<String, std::result::Result<Option<String>, String>>>,
+}
+
+impl Remembered {
+    pub fn new(inner: Box<dyn Keystore>) -> Self {
+        Self { inner, seen: Default::default() }
+    }
+}
+
+impl Keystore for Remembered {
+    fn name(&self) -> &'static str {
+        self.inner.name()
+    }
+
+    fn get(&self, item: &str) -> Result<Option<String>> {
+        let mut seen = self.seen.lock().unwrap();
+        if let Some(v) = seen.get(item) {
+            return v.clone().map_err(|e| anyhow::anyhow!("{e} (restart the daemon to try again)"));
+        }
+        let got = self.inner.get(item);
+        seen.insert(item.to_string(), got.as_ref().map(|v| v.clone()).map_err(|e| format!("{e:#}")));
+        got
+    }
+
+    fn set(&self, item: &str, value: &str) -> Result<()> {
+        let mut seen = self.seen.lock().unwrap();
+        self.inner.set(item, value)?;
+        seen.insert(item.to_string(), Ok(Some(value.to_string())));
+        Ok(())
+    }
+}
+
 /// Open the keystore named in the configuration: "keychain" or "file".
 pub fn open(kind: &str, home: &Path) -> Result<Box<dyn Keystore>> {
-    match kind {
-        "file" => Ok(Box::new(FileKeystore::new(&home.join("keys")))),
+    let store: Box<dyn Keystore> = match kind {
+        "file" => Box::new(FileKeystore::new(&home.join("keys"))),
         #[cfg(target_os = "macos")]
-        "keychain" => Ok(Box::new(Keychain::new(home))),
+        "keychain" => Box::new(Keychain::new(home)),
         #[cfg(not(target_os = "macos"))]
         "keychain" => anyhow::bail!("no keychain backend on this platform yet; set keystore = \"file\""),
         other => anyhow::bail!("unknown keystore \"{other}\""),
-    }
+    };
+    Ok(Box::new(Remembered::new(store)))
 }
 
 pub fn default_kind() -> &'static str {
@@ -118,5 +158,41 @@ pub fn default_kind() -> &'static str {
         "keychain"
     } else {
         "file"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Counting(Arc<AtomicUsize>, FileKeystore);
+
+    impl Keystore for Counting {
+        fn name(&self) -> &'static str {
+            "counting"
+        }
+        fn get(&self, item: &str) -> Result<Option<String>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            self.1.get(item)
+        }
+        fn set(&self, item: &str, value: &str) -> Result<()> {
+            self.1.set(item, value)
+        }
+    }
+
+    #[test]
+    fn each_item_is_read_from_the_store_once() {
+        let dir = std::env::temp_dir().join(format!("wh-keystore-{}", std::process::id()));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let ks = Remembered::new(Box::new(Counting(reads.clone(), FileKeystore::new(&dir))));
+        assert_eq!(ks.get("a").unwrap(), None);
+        assert_eq!(ks.get("a").unwrap(), None);
+        ks.set("a", "one").unwrap();
+        assert_eq!(ks.get("a").unwrap().as_deref(), Some("one"));
+        assert_eq!(ks.get("b").unwrap(), None);
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

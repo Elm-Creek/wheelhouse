@@ -21,7 +21,7 @@ use wh_core::api::{KeyCell, KeyEntry, KeyRow, KeysView};
 use wh_core::event::Author;
 
 pub(crate) const COPIED: &str = "key.copied";
-const FP_ITEM: &str = "fingerprint-key";
+pub(crate) const FP_ITEM: &str = "fingerprint-key";
 const MAX_ENTRIES: usize = 3000;
 
 #[derive(Default)]
