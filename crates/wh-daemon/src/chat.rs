@@ -338,7 +338,7 @@ pub(crate) async fn deliver(d: std::sync::Arc<Daemon>) {
             let key = Daemon::reader_key(Some(&s.id));
             let (human, agents): (Vec<_>, Vec<_>) = unread.into_iter().partition(|m| m.from_kind == "human");
             for m in &human {
-                let text = if s.state == "waiting" { m.body.clone() } else { format!("[Message from the human, sent through Wheelhouse] {}", m.body) };
+                let text = if s.state == "waiting" { m.body.clone() } else { format!("[Message from the human, sent through Wheelhouse. They read replies in Wheelhouse chat, not this terminal: answer with chat_post to \"human\"] {}", m.body) };
                 match d.sessions.send(&s.id, &text).await {
                     Ok(()) => {
                         let _ = d.mark_seen(&key, std::iter::once(m.id.clone()));
