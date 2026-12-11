@@ -81,13 +81,14 @@ impl Daemon {
     }
 
     /// Copy the work of each auto-reassign task held here to a peer, if it changed.
-    async fn wip_round(&self, pushed: &mut HashMap<String, String>) -> Result<()> {
+    async fn wip_round(&self, pushed: &mut HashMap<String, String>, all: bool) -> Result<()> {
         let board = self.board()?;
         let sessions = self.sessions_now.lock().unwrap().clone();
         for t in board.tasks.values().filter(|t| t.auto_reassign) {
             let Some(o) = t.owner.as_ref().filter(|o| o.kind == "session" && o.machine == self.id) else { continue };
             let Some(s) = sessions.iter().find(|s| wh_tasks::same_session(&s.id, &o.session)) else { continue };
-            if s.cwd.is_empty() {
+            // Between the regular rounds, only a task that has no copy anywhere yet.
+            if s.cwd.is_empty() || (!all && pushed.contains_key(&t.id)) {
                 continue;
             }
             let Some(to) = self.takers(t, &s.agent, None, &self.id)?.into_iter().next() else { continue };
@@ -233,11 +234,13 @@ pub(crate) async fn watch(d: Arc<Daemon>) {
         if !d.initialized() {
             continue;
         }
-        if last_push.is_none_or(|t| t.elapsed() >= d.cfg.timing.wip_push) {
+        let all = last_push.is_none_or(|t| t.elapsed() >= d.cfg.timing.wip_push);
+        if all {
             last_push = Some(tokio::time::Instant::now());
-            if let Err(e) = d.wip_round(&mut pushed).await {
-                tracing::warn!("copying work in progress to a peer: {e:#}");
-            }
+        }
+        // A newly claimed task gets its first copy at once, not at the next round.
+        if let Err(e) = d.wip_round(&mut pushed, all).await {
+            tracing::warn!("copying work in progress to a peer: {e:#}");
         }
         if let Err(e) = d.reassign_round().await {
             tracing::warn!("failover: {e:#}");
