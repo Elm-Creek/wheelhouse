@@ -270,6 +270,14 @@ pub struct Task {
     /// Picked up by another machine without asking if its owner goes dark.
     #[serde(default)]
     pub auto_reassign: bool,
+    /// Set while the task is ready because its owner's machine stopped renewing the claim:
+    /// that machine, the agent it was running, and the claim that lapsed.
+    #[serde(default)]
+    pub lapsed_from: String,
+    #[serde(default)]
+    pub lapsed_agent: String,
+    #[serde(default)]
+    pub lapsed_claim: String,
     pub created_by: String,
     pub created_ms: u64,
     pub updated_ms: u64,
@@ -548,4 +556,44 @@ pub struct UsageView {
     pub tasks: Vec<TaskUsage>,
     pub quota: Vec<Quota>,
     pub now_ms: u64,
+}
+
+// ---- alerts ----
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Alert {
+    /// What it is about, such as "offline:<machine id>". One alert is open per key at a time.
+    pub key: String,
+    /// "offline", "session_failed", "task_failed", "waiting", "job_failed", "job_missed",
+    /// "quota", "login", "disk", "memory", "handoff_failed", "reassigned".
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    /// The machine it concerns.
+    #[serde(default)]
+    pub machine: String,
+    #[serde(default)]
+    pub machine_name: String,
+    #[serde(default)]
+    pub session: String,
+    #[serde(default)]
+    pub task: String,
+    pub raised_ms: u64,
+    /// The machine that noticed.
+    #[serde(default)]
+    pub raised_by: String,
+    #[serde(default)]
+    pub cleared_ms: u64,
+    #[serde(default)]
+    pub acked_ms: u64,
+    /// Id of the event that raised it.
+    #[serde(default)]
+    pub id: String,
+}
+
+impl Alert {
+    pub fn open(&self) -> bool {
+        self.cleared_ms == 0
+    }
 }

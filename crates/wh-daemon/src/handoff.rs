@@ -337,9 +337,34 @@ impl Daemon {
 
         // 2. Snapshot and pack.
         step("packing work in progress");
-        let snap = snapshot(Path::new(&session.cwd), id).await?;
+        let (body, work, script, _) = self.pack(Path::new(&session.cwd), id, to, &session.agent, &note, task.as_ref()).await?;
+
+        // 3 and 4 happen on the target.
+        step(&format!("transferring to {to_name} ({} of work, {} of transcript)", size(work), size(script)));
+        let received: Received = crate::peer::call_machine_raw(&self, to, "/peer/v1/handoff/receive", body, Duration::from_secs(600)).await?;
+
+        // 5. Ownership moves; the old session closes.
+        step(&format!("started a new session on {to_name}"));
+        if let Some(t) = &task {
+            self.append(
+                Author::daemon(),
+                wh_tasks::HANDED_OFF,
+                &wh_tasks::HandedOff { task: t.id.clone(), to_machine: to.to_string(), to_session: received.block.clone(), agent: session.agent.clone(), note },
+            )?;
+        }
+        self.handoff_event("handoff.completed", serde_json::json!({"id": id, "new_session": received.block, "worktree": received.worktree}));
+        if let Err(e) = self.sessions.stop(&session.id).await {
+            tracing::warn!("closing the source session: {e}");
+        }
+        Ok(())
+    }
+
+    /// Snapshot the work in `cwd` and pack it for the machine `to`, leaving out what that
+    /// machine already has. Returns the package, the sizes of its two parts, and the snapshot's commit.
+    pub(crate) async fn pack(&self, cwd: &Path, id: &str, to: &str, agent: &str, note: &str, task: Option<&wh_core::api::Task>) -> Result<(Vec<u8>, usize, usize, String)> {
+        let snap = snapshot(cwd, id).await?;
         let repo = repo_name(&snap.root, &snap.remote);
-        let prepared: Prepared = crate::peer::call_machine(&self, to, "/peer/v1/handoff/prepare", &Prepare { repo: repo.clone(), remote: snap.remote.clone() }).await?;
+        let prepared: Prepared = crate::peer::call_machine(self, to, "/peer/v1/handoff/prepare", &Prepare { repo: repo.clone(), remote: snap.remote.clone() }).await?;
         let mut basis = Vec::new();
         let mut target_has_it = false;
         for have in &prepared.haves {
@@ -364,10 +389,8 @@ impl Daemon {
             bundle = bytes?;
         }
         let _ = git(&snap.root, &["update-ref", "-d", &format!("refs/wheelhouse/handoff/{id}")], &[]).await;
-        let transcript = find_transcript(&session.agent, &session.cwd).and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
+        let transcript = find_transcript(agent, &cwd.to_string_lossy()).and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
 
-        // 3 and 4 happen on the target.
-        step(&format!("transferring to {to_name} ({} of work, {} of transcript)", size(bundle.len()), size(transcript.len())));
         let package = Package {
             id: id.to_string(),
             repo,
@@ -376,12 +399,12 @@ impl Daemon {
             head: snap.head.clone(),
             branch: snap.branch.clone(),
             dirty: snap.dirty,
-            agent: session.agent.clone(),
-            note: note.clone(),
+            agent: agent.to_string(),
+            note: note.to_string(),
             from_name: self.name.clone(),
-            task_id: task.as_ref().map(|t| t.id.clone()).unwrap_or_default(),
-            task_title: task.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
-            task_description: task.as_ref().map(|t| t.description.clone()).unwrap_or_default(),
+            task_id: task.map(|t| t.id.clone()).unwrap_or_default(),
+            task_title: task.map(|t| t.title.clone()).unwrap_or_default(),
+            task_description: task.map(|t| t.description.clone()).unwrap_or_default(),
             bundle_len: bundle.len() as u64,
             transcript_len: transcript.len() as u64,
         };
@@ -391,25 +414,9 @@ impl Daemon {
         body.extend_from_slice(&meta);
         body.extend_from_slice(&bundle);
         body.extend_from_slice(&transcript);
-        let received: Received = crate::peer::call_machine_raw(&self, to, "/peer/v1/handoff/receive", body, Duration::from_secs(600)).await?;
-
-        // 5. Ownership moves; the old session closes.
-        step(&format!("started a new session on {to_name}"));
-        if let Some(t) = &task {
-            self.append(
-                Author::daemon(),
-                wh_tasks::HANDED_OFF,
-                &wh_tasks::HandedOff { task: t.id.clone(), to_machine: to.to_string(), to_session: received.block.clone(), agent: session.agent.clone(), note },
-            )?;
-        }
-        self.handoff_event("handoff.completed", serde_json::json!({"id": id, "new_session": received.block, "worktree": received.worktree}));
-        if let Err(e) = self.sessions.stop(&session.id).await {
-            tracing::warn!("closing the source session: {e}");
-        }
-        Ok(())
+        Ok((body, bundle.len(), transcript.len(), snap.commit))
     }
 
-    /// A session delivers the note it was asked for.
     /// The machine with the most room left on its account that could take this session.
     fn best_target(&self, view: &wh_core::api::FleetView, req: &SendRequest) -> Result<String> {
         let task = match &req.task {
@@ -442,6 +449,7 @@ impl Daemon {
         best.map(|b| b.1).ok_or_else(|| anyhow!("no other machine can take it right now: each is offline, lacks the agent or a tag, or is at its limit"))
     }
 
+    /// A session delivers the note it was asked for.
     pub fn handoff_note(&self, session: &str, note: &str) -> Result<()> {
         if note.trim().is_empty() {
             bail!("the note is empty");

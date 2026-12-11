@@ -249,7 +249,8 @@ impl Board {
             }
             LAPSED => {
                 let Ok(l) = ev.payload_as::<Lapsed>() else { return };
-                if task.owner.as_ref().is_some_and(|o| o.claim == l.claim) {
+                if let Some(o) = task.owner.as_ref().filter(|o| o.claim == l.claim) {
+                    (task.lapsed_from, task.lapsed_agent, task.lapsed_claim) = (o.machine.clone(), o.agent.clone(), o.claim.clone());
                     task.owner = None;
                     task.status = "ready".into();
                 } else {
@@ -290,6 +291,9 @@ impl Board {
                 }
             }
             _ => return,
+        }
+        if task.owner.is_some() || task.status != "ready" {
+            (task.lapsed_from, task.lapsed_agent, task.lapsed_claim) = Default::default();
         }
         task.updated_ms = ts;
     }

@@ -52,6 +52,10 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/chat/post", post(chat_post))
         .route("/v1/chat/unread", get(chat_unread))
         .route("/v1/usage", get(usage))
+        .route("/v1/alerts", get(alerts))
+        .route("/v1/alerts/ack", post(alert_ack))
+        .route("/v1/notify/test", post(notify_test))
+        .route("/v1/notify/pushover", post(notify_set))
         .route("/v1/agent/report", post(agent_report))
         .with_state(d)
 }
@@ -362,4 +366,39 @@ async fn usage(State(d): State<Arc<Daemon>>) -> Res<wh_core::api::UsageView> {
 async fn agent_report(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(input): Json<Value>) -> Res<Value> {
     let c = caller(&h);
     user(d.agent_report(c.session.as_deref().unwrap_or(""), &input).map(|_| serde_json::json!({})))
+}
+
+#[derive(Deserialize, Default)]
+struct AlertQuery {
+    #[serde(default)]
+    all: bool,
+}
+
+async fn alerts(State(d): State<Arc<Daemon>>, Query(q): Query<AlertQuery>) -> Res<Vec<wh_core::api::Alert>> {
+    user(d.alerts(q.all))
+}
+
+#[derive(Deserialize)]
+struct KeyBody {
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    token: String,
+    #[serde(default)]
+    user: String,
+}
+
+async fn alert_ack(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<KeyBody>) -> Res<Value> {
+    user(d.alert_ack(&caller(&h), &b.key).map(|n| serde_json::json!({"acknowledged": n})))
+}
+
+async fn notify_test(State(d): State<Arc<Daemon>>, h: HeaderMap) -> Res<Value> {
+    if caller(&h).session.is_some() {
+        return Err(bad("only the human sends test notifications"));
+    }
+    user(d.notify_phone("Wheelhouse test", &format!("A test message from {}.", d.name)).await.map(|sent| serde_json::json!({"sent": sent})))
+}
+
+async fn notify_set(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<KeyBody>) -> Res<Value> {
+    user(d.notify_set(&caller(&h), &b.token, &b.user).map(|_| serde_json::json!({})))
 }

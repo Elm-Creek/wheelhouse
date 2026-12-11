@@ -3,7 +3,9 @@
 //! a local one on a Unix socket for the CLI and desktop app, and a peer one
 //! on the private network for other daemons.
 
+pub mod alerts;
 pub mod config;
+mod failover;
 mod handoff;
 mod local;
 mod loops;
@@ -270,6 +272,8 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     tasks.push(tokio::spawn(chat::deliver(daemon.clone())));
     tasks.push(tokio::spawn(jobs::runner(daemon.clone())));
     tasks.push(tokio::spawn(usage::scan(daemon.clone())));
+    tasks.push(tokio::spawn(alerts::watch(daemon.clone())));
+    tasks.push(tokio::spawn(failover::watch(daemon.clone())));
     Ok(Handle { daemon, tasks })
 }
 

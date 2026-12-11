@@ -26,6 +26,10 @@ impl Node {
 }
 
 async fn node(name: &str) -> Node {
+    node_with(name, |_| {}).await
+}
+
+async fn node_with(name: &str, tweak: impl FnOnce(&mut Config)) -> Node {
     // Short path: Unix socket paths are limited to about 100 bytes.
     let home = std::path::PathBuf::from(format!("/tmp/wh-{}-{}", name, hex::encode(wh_core::random_bytes::<4>())));
     let mut cfg = Config::defaults(&home);
@@ -58,6 +62,7 @@ async fn node(name: &str) -> Node {
     cfg.idle_cpu = 101.0;
     cfg.repos_dir = home.join("repos");
     cfg.agents = Some(vec!["claude-code".into()]);
+    tweak(&mut cfg);
     let sessions = Arc::new(FakeSessions::default());
     let over = Overrides { sessions: Some(sessions.clone()), network: Some(Arc::new(Fixed("127.0.0.1".parse().unwrap()))) };
     Node { handle: wh_daemon::start(cfg, over).await.unwrap(), sessions, home }
@@ -651,4 +656,80 @@ async fn token_totals_match_the_agents_record_and_limits_steer_work() {
     let run = &batman.d().jobs().unwrap().into_iter().find(|j| j.id == job.id).unwrap().runs[0];
     assert_ne!(run.machine, alfred.d().id, "a machine at its limit must not take idle work");
     stop(vec![batman, alfred, robin]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_going_dark_raises_an_alert_and_its_task_resumes_elsewhere() {
+    // A stand-in for the phone channel: it records what it is sent.
+    let got: Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let sink = got.clone();
+    let app = axum::Router::new().route("/hook", axum::routing::post(move |axum::Json(v): axum::Json<serde_json::Value>| {
+        let sink = sink.clone();
+        async move {
+            sink.lock().unwrap().push(v);
+            "ok"
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hook = format!("http://{}/hook", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let phone = |c: &mut Config| {
+        c.notify_kind = "webhook".into();
+        c.notify_url = hook.clone();
+    };
+    let (batman, alfred, robin) = (node_with("batman", phone).await, node("alfred").await, node_with("robin", phone).await);
+    batman.d().init_fleet("test").unwrap();
+    for n in [&alfred, &robin] {
+        n.d().join(&batman.addr(), &batman.d().pair_code().unwrap().code).await.unwrap();
+    }
+    until("three members everywhere", Duration::from_secs(10), || [&batman, &alfred, &robin].iter().all(|n| n.d().members().is_some_and(|m| m.active().count() == 3))).await;
+
+    // Alfred works on an auto-reassign task and has uncommitted changes.
+    let repo = repo_in(&alfred, "demo");
+    let me = agent_on(&alfred, "block:a1#7", &repo.to_string_lossy());
+    let task = alfred.d().task_create(&Caller::human(), NewTask { title: "survive a power cut".into(), fields: wh_tasks::Fields { repo: Some("demo".into()), auto_reassign: Some(true), ..Default::default() }, ..Default::default() }).await.unwrap();
+    alfred.d().task_claim(&me, &task.id).await.unwrap();
+    std::fs::write(repo.join("kept.txt"), "one\nhalf-finished edit\n").unwrap();
+    std::fs::write(repo.join("new.txt"), "untracked\n").unwrap();
+    until("a copy of the work to reach a peer", Duration::from_secs(15), || !batman.d().store.events_by_kind("task.wip").unwrap().is_empty()).await;
+    // Change again: the copy must follow, since it is the last one that counts.
+    std::fs::write(repo.join("kept.txt"), "one\nhalf-finished edit\nand more\n").unwrap();
+    until("the newer copy to be recorded", Duration::from_secs(15), || batman.d().store.events_by_kind("task.wip").unwrap().len() >= 2).await;
+    until("the logs to agree", Duration::from_secs(10), || converged(&[&batman, &alfred, &robin])).await;
+
+    // Power off.
+    let alfred_id = alfred.d().id.clone();
+    let off = Instant::now();
+    alfred.handle.shutdown().await;
+
+    until("an offline alert on both survivors", Duration::from_secs(20), || [&batman, &robin].iter().all(|n| n.d().alerts(false).unwrap().iter().any(|a| a.kind == "offline" && a.machine == alfred_id))).await;
+    println!("offline alert after {:?}", off.elapsed());
+    until("the phone channel to be told, once", Duration::from_secs(5), || got.lock().unwrap().iter().any(|v| v["title"].as_str().is_some_and(|t| t.contains("alfred is offline")))).await;
+
+    until("the task to resume on another machine", Duration::from_secs(30), || batman.d().task(&task.id).is_ok_and(|t| t.owner.as_ref().is_some_and(|o| o.machine != alfred_id))).await;
+    println!("task resumed after {:?}", off.elapsed());
+    let t = batman.d().task(&task.id).unwrap();
+    let new_home = [&batman, &robin].into_iter().find(|n| n.d().id == t.owner.as_ref().unwrap().machine).unwrap();
+    let started = new_home.sessions.started.lock().unwrap().clone();
+    assert_eq!(started.len(), 1, "exactly one new session");
+    let wt = std::path::PathBuf::from(&started[0].0);
+    assert_eq!(std::fs::read_to_string(wt.join("kept.txt")).unwrap(), "one\nhalf-finished edit\nand more\n", "the last copy of the uncommitted work");
+    assert_eq!(std::fs::read_to_string(wt.join("new.txt")).unwrap(), "untracked\n");
+    assert!(sh(&wt, "git status --porcelain").contains("kept.txt"), "the changes are uncommitted, as they were");
+    assert!(std::fs::read_to_string(wt.join(".wheelhouse/handoff/note.md")).unwrap().contains("gone offline"));
+    let other = if new_home.d().id == batman.d().id { &robin } else { &batman };
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(other.sessions.started.lock().unwrap().is_empty(), "only one machine takes the task over");
+    until("an alert that says where it resumed", Duration::from_secs(5), || other.d().alerts(false).unwrap().iter().any(|a| a.kind == "reassigned" && a.task == task.id)).await;
+    assert_eq!(got.lock().unwrap().iter().filter(|v| v["title"].as_str().is_some_and(|t| t.contains("is offline"))).count(), 1, "one message per alert, not one per machine");
+
+    // The human acknowledges; an agent cannot.
+    let agent = Caller::session("block:x#1", "claude-code");
+    assert!(batman.d().alert_ack(&agent, "all").is_err());
+    assert!(batman.d().alert_ack(&Caller::human(), "all").unwrap() >= 2);
+    until("the one-off report to close everywhere", Duration::from_secs(5), || robin.d().alerts(false).unwrap().iter().all(|a| a.kind != "reassigned")).await;
+    server.abort();
+    let _ = std::fs::remove_dir_all(&alfred.home);
+    stop(vec![batman, robin]).await;
 }
