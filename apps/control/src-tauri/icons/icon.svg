@@ -1,7 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-<rect x="64" y="64" width="896" height="896" rx="200" fill="#0F1C2E"/>
-<circle cx="512" cy="512" r="236" fill="none" stroke="#C8963E" stroke-width="58"/>
-<line x1="582.0" y1="512.0" x2="884.0" y2="512.0" stroke="#C8963E" stroke-width="46" stroke-linecap="round"/><line x1="561.5" y1="561.5" x2="775.0" y2="775.0" stroke="#C8963E" stroke-width="46" stroke-linecap="round"/><line x1="512.0" y1="582.0" x2="512.0" y2="884.0" stroke="#C8963E" stroke-width="46" stroke-linecap="round"/><line x1="462.5" y1="561.5" x2="249.0" y2="775.0" stroke="#C8963E" stroke-width="46" stroke-linecap="round"/><line x1="442.0" y1="512.0" x2="140.0" y2="512.0" stroke="#C8963E" stroke-width="46" stroke-linecap="round"/><line x1="462.5" y1="462.5" x2="249.0" y2="249.0" stroke="#C8963E" stroke-width="46" stroke-linecap="round"/><line x1="512.0" y1="442.0" x2="512.0" y2="140.0" stroke="#C8963E" stroke-width="46" stroke-linecap="round"/><line x1="561.5" y1="462.5" x2="775.0" y2="249.0" stroke="#C8963E" stroke-width="46" stroke-linecap="round"/>
-<circle cx="512" cy="512" r="76" fill="#C8963E"/>
-<circle cx="512" cy="512" r="30" fill="#0F1C2E"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="Wheelhouse Control icon"><title>Wheelhouse Control icon</title><rect x="4" y="4" width="112" height="112" rx="26" fill="#2A6F97"/><polyline points="28,46 44,88 60,58 76,88 92,46" fill="none" stroke="#F5F1E8" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="60" cy="32" r="7" fill="#C8963E"/></svg>

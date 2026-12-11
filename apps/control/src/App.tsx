@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AppIcon, Wordmark } from "../../shared/Brand";
 import { get, message, post } from "../../shared/api";
 import { ago, bytes, pct } from "../../shared/format";
 import { Chat } from "./Chat";
@@ -21,20 +22,6 @@ const SESSION_STATE: Record<SessionState, { glyph: string; label: string }> = {
 };
 
 const STATE_ORDER: SessionState[] = ["working", "waiting", "done", "failed", "idle"];
-
-function Mark() {
-  // A ship's wheel: rim, hub, eight spokes with handles.
-  const spokes = Array.from({ length: 8 }, (_, i) => (i * Math.PI) / 4);
-  return (
-    <svg className="mark" viewBox="0 0 48 48" aria-hidden="true">
-      <circle cx="24" cy="24" r="13" fill="none" stroke="currentColor" strokeWidth="3.2" />
-      <circle cx="24" cy="24" r="4" fill="currentColor" />
-      {spokes.map((a) => (
-        <line key={a} x1={24 + 4 * Math.cos(a)} y1={24 + 4 * Math.sin(a)} x2={24 + 21 * Math.cos(a)} y2={24 + 21 * Math.sin(a)} stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
-      ))}
-    </svg>
-  );
-}
 
 function Meter({ label, value, detail }: { label: string; value: number; detail: string }) {
   const v = Math.max(0, Math.min(100, value));
@@ -268,9 +255,9 @@ export function App() {
     <div className="app">
       <header className="top">
         <div className="brand">
-          <Mark />
+          <AppIcon app="control" />
           <div>
-            <h1>Wheelhouse Control</h1>
+            <Wordmark product="Control" />
             {fleet?.fleet_name && <p>{fleet.fleet_name}</p>}
           </div>
         </div>

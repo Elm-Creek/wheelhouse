@@ -1,5 +1,12 @@
 /* Wheelhouse: a ship's bridge at night. Navy surfaces, brass for the mark,
    navigation lights for status. Status colours mean status and nothing else. */
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("./fonts/SpaceGrotesk-Variable.ttf") format("truetype");
+  font-weight: 300 700;
+  font-display: swap;
+}
+
 :root {
   --navy: #0f1c2e;
   --navy-raised: #16263b;
@@ -69,13 +76,24 @@ ul {
 .mark {
   width: 36px;
   height: 36px;
-  color: var(--brass);
+  flex: none;
+}
+
+/* The Tasks tile is the same navy as the page: a hairline keeps its edge visible. */
+.mark-tasks {
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px var(--navy-line);
 }
 
 .brand h1 {
-  font-size: 18px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
+  font-family: "Space Grotesk", -apple-system, system-ui, sans-serif;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.brand h1 span {
+  font-weight: 500;
 }
 
 .brand p {

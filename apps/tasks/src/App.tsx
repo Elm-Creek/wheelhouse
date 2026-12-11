@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AppIcon, Wordmark } from "../../shared/Brand";
 import { daemon, get, message, post } from "../../shared/api";
 import { ago } from "../../shared/format";
 import type { Fleet, Task, TaskStatus } from "../../shared/types";
@@ -362,8 +363,9 @@ export function App() {
     <div className="app tasks-app">
       <header className="top">
         <div className="brand">
+          <AppIcon app="tasks" />
           <div>
-            <h1>Wheelhouse Tasks</h1>
+            <Wordmark product="Tasks" />
             <p>{fleet?.fleet_name ? `${fleet.fleet_name} · ${shown.filter((t) => t.status !== "done" && t.status !== "failed").length} open` : "Task board"}</p>
           </div>
         </div>
