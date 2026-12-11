@@ -65,6 +65,13 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/previews", get(previews).post(preview_share))
         .route("/v1/previews/{id}/revoke", post(preview_revoke))
         .route("/v1/presence", get(presence_view).post(presence_route))
+        .route("/v1/memory", get(memories).post(memory_propose))
+        .route("/v1/memory/search", get(memory_search))
+        .route("/v1/memory/context", get(memory_context))
+        .route("/v1/memory/{id}", axum::routing::delete(memory_delete))
+        .route("/v1/memory/{id}/approve", post(memory_approve))
+        .route("/v1/memory/{id}/reject", post(memory_reject))
+        .route("/v1/memory/{id}/edit", post(memory_edit))
         .route("/v1/keys", get(keys))
         .route("/v1/keys/copy", post(key_copy))
         .route("/v1/drift", get(drift))
@@ -242,8 +249,9 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, toki
 /// Work out who is calling from the process itself, not from what it says.
 async fn identify(State(d): State<Arc<Daemon>>, axum::extract::ConnectInfo(pid): axum::extract::ConnectInfo<PeerPid>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
     req.headers_mut().remove(VIA);
-    // Reading needs no identity beyond what the client offers.
-    if req.method() != axum::http::Method::GET {
+    // Reading needs no identity beyond what the client offers, except reading
+    // the shared memory: what waits for review is not for agents to read.
+    if req.method() != axum::http::Method::GET || req.uri().path().starts_with("/v1/memory") {
         if let Some(pid) = pid.0 {
             let seen = tokio::task::spawn_blocking(move || crate::presence::see(pid)).await.unwrap_or_default();
             if let Some(v) = seen.peer.and_then(|p| axum::http::HeaderValue::from_str(&p.header()).ok()) {
@@ -557,4 +565,57 @@ async fn preview_share(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json
 
 async fn preview_revoke(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>) -> Res<serde_json::Value> {
     user(d.preview_revoke(&caller(&h), &id).await.map(|_| serde_json::json!({})))
+}
+
+// ---- shared memory ----
+
+use wh_core::api::Memory;
+
+#[derive(Deserialize, Default)]
+struct MemoryQuery {
+    /// "held", "approved", "rejected", or "all" (everything but deleted).
+    #[serde(default)]
+    status: String,
+}
+
+async fn memories(State(d): State<Arc<Daemon>>, h: HeaderMap, Query(q): Query<MemoryQuery>) -> Res<Vec<Memory>> {
+    let c = caller(&h);
+    // An agent sees what is approved, and its own proposals; never another agent's unreviewed words.
+    let own = |m: &Memory| c.session.as_deref().is_none_or(|sid| m.status == "approved" || (m.from_machine == d.id && wh_tasks::same_session(&m.from_session, sid)));
+    user(d.memories().map(|all| all.into_iter().filter(|m| own(m) && if q.status.is_empty() || q.status == "all" { m.status != "deleted" } else { m.status == q.status }).collect()))
+}
+
+async fn memory_propose(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<crate::memory::NewMemory>) -> Res<Memory> {
+    user(d.memory_propose(&caller(&h), b))
+}
+
+/// The approved notes that fit the caller: `memories`, and `text` as an agent should be shown them.
+async fn memory_search(State(d): State<Arc<Daemon>>, h: HeaderMap, Query(q): Query<crate::memory::Reader>) -> Res<Value> {
+    user(d.memory_search(&caller(&h), &q).map(|m| json!({"text": if m.is_empty() { String::new() } else { crate::memory::for_agent(&m) }, "memories": m})))
+}
+
+async fn memory_context(State(d): State<Arc<Daemon>>, h: HeaderMap, Query(q): Query<crate::memory::Reader>) -> Res<Value> {
+    user(d.memory_context(&caller(&h), &q.repo).map(|text| json!({"text": text})))
+}
+
+#[derive(Deserialize, Default)]
+struct MemoryText {
+    #[serde(default)]
+    text: String,
+}
+
+async fn memory_approve(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(b): Json<MemoryText>) -> Res<Memory> {
+    user(d.memory_approve(&caller(&h), &id, Some(b.text.as_str())))
+}
+
+async fn memory_reject(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>) -> Res<Memory> {
+    user(d.memory_reject(&caller(&h), &id))
+}
+
+async fn memory_edit(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(b): Json<crate::memory::NewMemory>) -> Res<Memory> {
+    user(d.memory_edit(&caller(&h), &id, b))
+}
+
+async fn memory_delete(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>) -> Res<Value> {
+    user(d.memory_delete(&caller(&h), &id).map(|_| json!({"deleted": id})))
 }

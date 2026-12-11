@@ -392,3 +392,24 @@ export interface Preview {
   ended_ms: number;
   ended_why: string;
 }
+
+export type Memory = {
+  id: string;
+  text: string;
+  /** "global", "repo" or "machine". */
+  scope: string;
+  repo: string;
+  machine: string;
+  machine_name: string;
+  /** "held", "approved", "rejected" or "deleted". */
+  status: string;
+  from_kind: string;
+  from_session: string;
+  from_agent: string;
+  from_machine: string;
+  from_machine_name: string;
+  task: string;
+  created_ms: number;
+  decided_ms: number;
+  edited: boolean;
+};

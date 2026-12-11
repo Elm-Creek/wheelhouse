@@ -205,6 +205,12 @@ fn describe(ev: &Event, names: &HashMap<String, String>) -> Option<(&'static str
             "rule" => "allowed by the rule saved for this task",
             _ => "answered at the terminal",
         })),
+        // An agent's proposal is named but not quoted: its words are for the review queue only.
+        "memory.proposed" => ("memory", if ev.author.kind == "human" { format!("added memory {}: {}", s("id"), clip(&s("text"), 160)) } else { format!("proposed memory {} for review", s("id")) }),
+        "memory.approved" => ("memory", format!("approved memory {}{}", s("id"), if s("text").is_empty() { "" } else { ", with changed words" })),
+        "memory.rejected" => ("memory", format!("rejected memory {}", s("id"))),
+        "memory.edited" => ("memory", format!("changed memory {}", s("id"))),
+        "memory.deleted" => ("memory", format!("deleted memory {}", s("id"))),
         "fleet.created" => ("fleet", format!("created the fleet \"{}\"", s("fleet_name"))),
         "machine.joined" => ("fleet", format!("{} joined the fleet", s("name"))),
         "machine.removed" => ("fleet", format!("removed {} from the fleet", name(str_of(p, "machine")))),

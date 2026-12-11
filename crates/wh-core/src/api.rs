@@ -827,3 +827,42 @@ pub struct Preview {
     pub ended_ms: u64,
     pub ended_why: String,
 }
+
+/// One shared memory: a short note every agent on the fleet may be shown once
+/// the human has approved it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Memory {
+    pub id: String,
+    pub text: String,
+    /// "global", "repo" or "machine".
+    pub scope: String,
+    /// The repository a "repo" note is about.
+    #[serde(default)]
+    pub repo: String,
+    /// The machine a "machine" note is about.
+    #[serde(default)]
+    pub machine: String,
+    #[serde(default)]
+    pub machine_name: String,
+    /// "held" (waiting for review), "approved", "rejected" or "deleted".
+    pub status: String,
+    /// "human", or "session" for a note an agent proposed.
+    pub from_kind: String,
+    #[serde(default)]
+    pub from_session: String,
+    #[serde(default)]
+    pub from_agent: String,
+    pub from_machine: String,
+    #[serde(default)]
+    pub from_machine_name: String,
+    /// The task the proposing session held.
+    #[serde(default)]
+    pub task: String,
+    pub created_ms: u64,
+    /// When the human approved, rejected or deleted it.
+    #[serde(default)]
+    pub decided_ms: u64,
+    /// The human changed the words after it was proposed.
+    #[serde(default)]
+    pub edited: bool,
+}

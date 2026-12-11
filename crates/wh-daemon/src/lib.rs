@@ -8,6 +8,7 @@ pub mod approvals;
 pub mod audit;
 pub mod drift;
 pub mod keys;
+pub mod memory;
 pub mod presence;
 pub mod preview;
 pub mod config;

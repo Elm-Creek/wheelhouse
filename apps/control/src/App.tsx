@@ -3,6 +3,7 @@ import { AppIcon, Wordmark } from "../../shared/Brand";
 import { get, message, post } from "../../shared/api";
 import { ago, bytes, pct } from "../../shared/format";
 import { Chat } from "./Chat";
+import { Memory } from "./Memory";
 import { Jobs } from "./Jobs";
 import { Tasks } from "./Tasks";
 import { Alerts, Timeline, Usage, count, total } from "./Ops";
@@ -29,7 +30,7 @@ const STATE_ORDER: SessionState[] = ["working", "waiting", "done", "failed", "id
 
 // Tabs in three groups: the work itself, the machines doing it, and how they are set up.
 const GROUPS = [
-  { name: "Work", tabs: [["tasks", "Tasks"], ["chat", "Chat"], ["jobs", "Queue and schedules"]] },
+  { name: "Work", tabs: [["tasks", "Tasks"], ["chat", "Chat"], ["memory", "Memory"], ["jobs", "Queue and schedules"]] },
   { name: "Fleet", tabs: [["fleet", "Machines"], ["usage", "Tokens and quota"], ["alerts", "Alerts"], ["timeline", "Timeline"]] },
   { name: "Setup", tabs: [["drift", "Drift"], ["keys", "Keys"], ["previews", "Preview links"]] },
 ] as const;
@@ -251,6 +252,7 @@ export function App() {
   };
   const [attention, setAttention] = useState(0);
   const [unread, setUnread] = useState(0);
+  const [proposed, setProposed] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -260,6 +262,9 @@ export function App() {
         .catch((e) => live && setError(message(e)));
       get<ChatRoom[]>("/v1/chat/rooms")
         .then((r) => live && setUnread(r.reduce((n, x) => n + x.unread, 0)))
+        .catch(() => {});
+      get<unknown[]>("/v1/memory?status=held")
+        .then((m) => live && setProposed(m.length))
         .catch(() => {});
       Promise.all([get<Alert[]>("/v1/alerts"), get<Approval[]>("/v1/approvals")])
         .then(([a, p]) => live && setAttention(a.filter((x) => x.acked_ms === 0).length + p.length))
@@ -346,6 +351,7 @@ export function App() {
                 <button role="tab" key={id} aria-selected={tab === id} onClick={() => setTab(id)}>
                   {label}
                   {id === "chat" && unread > 0 && <span className="badge">{unread} new</span>}
+                  {id === "memory" && proposed > 0 && <span className="badge">{proposed} to review</span>}
                   {id === "alerts" && attention > 0 && <span className="badge">{attention}</span>}
                 </button>
               ))}
@@ -361,6 +367,7 @@ export function App() {
       {machines.length > 0 && tab === "alerts" && <Alerts />}
       {machines.length > 0 && tab === "timeline" && <Timeline fleet={fleet!} />}
       {machines.length > 0 && tab === "chat" && <Chat fleet={fleet!} />}
+      {machines.length > 0 && tab === "memory" && <Memory fleet={fleet!} />}
       {machines.length > 0 && tab === "jobs" && <Jobs fleet={fleet!} />}
 
       {machines.length > 0 && tab === "fleet" && (

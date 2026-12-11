@@ -577,3 +577,35 @@ label.check {
   gap: 6px;
   align-items: center;
 }
+
+/* Shared memory */
+.memory {
+  margin-bottom: var(--space-3, 12px);
+}
+.memory header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.memory-text {
+  margin: 8px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.memory .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+}
+.memory-form {
+  align-items: end;
+}
+.memory-form .grow {
+  flex: 1 1 320px;
+}
+.memory-form textarea {
+  width: 100%;
+}

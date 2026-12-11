@@ -7,6 +7,7 @@ mod ops;
 mod dash;
 mod fmt;
 mod mcp;
+mod memory;
 mod service;
 mod tasks;
 
@@ -192,6 +193,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<PreviewCmd>,
     },
+    /// Shared memory: notes every agent on every machine is shown, once you approve them
+    Memory {
+        #[command(subcommand)]
+        cmd: Option<MemoryCmd>,
+    },
     /// Where each machine asks you to confirm that it is you (Touch ID or password)
     Confirm {
         #[command(subcommand)]
@@ -282,6 +288,47 @@ enum PreviewCmd {
     },
     /// End a link
     Revoke { id: String },
+}
+
+#[derive(Subcommand)]
+enum MemoryCmd {
+    /// Add a note. From you it is shared at once; from an agent it waits for your review
+    Add {
+        text: String,
+        /// The note is about this repository only
+        #[arg(long)]
+        repo: Option<String>,
+        /// The note is about this machine only
+        #[arg(long)]
+        machine: Option<String>,
+    },
+    /// Notes agents have proposed that wait for your review
+    Queue,
+    /// Share a proposed note with every agent, optionally with better words
+    Approve {
+        id: String,
+        #[arg(long)]
+        text: Option<String>,
+    },
+    /// Turn a proposed note down
+    Reject { id: String },
+    /// Change a note's words or what it is about
+    Edit {
+        id: String,
+        #[arg(long)]
+        text: Option<String>,
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        machine: Option<String>,
+        /// Make it apply everywhere
+        #[arg(long)]
+        global: bool,
+    },
+    /// Remove a note from every machine
+    Delete { id: String },
+    /// The shared notes that match some words
+    Search { words: Vec<String> },
 }
 
 #[derive(Subcommand)]
@@ -800,6 +847,22 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Preview { cmd: None } => config::ports(&c, json).await?,
         Cmd::Preview { cmd: Some(PreviewCmd::Share { port, machine, public, hours, password }) } => config::preview_share(&c, machine, port, public, hours, password).await?,
         Cmd::Preview { cmd: Some(PreviewCmd::Revoke { id }) } => config::preview_revoke(&c, &id).await?,
+        Cmd::Memory { cmd: None } => memory::list(&c, "all", json).await?,
+        Cmd::Memory { cmd: Some(MemoryCmd::Queue) } => memory::list(&c, "held", json).await?,
+        Cmd::Memory { cmd: Some(MemoryCmd::Add { text, repo, machine }) } => memory::add(&c, &text, repo, machine).await?,
+        Cmd::Memory { cmd: Some(MemoryCmd::Approve { id, text }) } => memory::approve(&c, &id, text).await?,
+        Cmd::Memory { cmd: Some(MemoryCmd::Reject { id }) } => memory::reject(&c, &id).await?,
+        Cmd::Memory { cmd: Some(MemoryCmd::Edit { id, text, repo, machine, global }) } => memory::edit(&c, &id, text, repo, machine, global).await?,
+        Cmd::Memory { cmd: Some(MemoryCmd::Delete { id }) } => memory::delete(&c, &id).await?,
+        Cmd::Memory { cmd: Some(MemoryCmd::Search { words }) } => {
+            let (_, list) = memory::search(&c, &words.join(" "), 20).await?;
+            if list.is_empty() {
+                println!("no shared memory matches");
+            }
+            for m in &list {
+                println!("{}", memory::line(m));
+            }
+        }
         Cmd::Confirm { cmd: None } => config::confirm(&c, None).await?,
         Cmd::Confirm { cmd: Some(ConfirmCmd::Here { machine }) } => config::confirm(&c, Some((machine, true))).await?,
         Cmd::Confirm { cmd: Some(ConfirmCmd::Own { machine }) } => config::confirm(&c, Some((machine, false))).await?,

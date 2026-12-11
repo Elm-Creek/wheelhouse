@@ -89,10 +89,14 @@ pub async fn hook(c: &Client) {
             return;
         }
     }
-    let Ok((text, msgs)) = unread(c, false).await else { return };
-    if msgs.is_empty() {
+    // A session that is starting, or starting again after its context was
+    // cut down, is given the shared memory that fits it.
+    let notes = if event == "SessionStart" { crate::memory::context(c).await } else { String::new() };
+    let (text, msgs) = unread(c, false).await.unwrap_or_default();
+    if msgs.is_empty() && notes.is_empty() {
         return;
     }
+    let text = [notes, if msgs.is_empty() { String::new() } else { text }].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     let out = match event.as_str() {
         // The agent was about to stop: have it read its messages first.
         "Stop" | "SubagentStop" => json!({"decision": "block", "reason": text}),

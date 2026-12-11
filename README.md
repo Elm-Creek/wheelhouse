@@ -5,7 +5,7 @@ Wheelhouse Control, holds the distributed task board and the fleet dashboard
 and operations. The task board is a tab of it and can be opened in a window
 of its own; it may become a separate app again later.
 
-This repository is at milestone 5.
+This repository is at milestone 6.
 
 1. The daemon, pairing, sync, metrics, the session list from Rex, the
    `wheelhouse` CLI with its terminal dashboard, and Wheelhouse Control.
@@ -289,3 +289,47 @@ What this does not stop: a program running as you that replaces the
 Wheelhouse binaries or edits the daemon's files. Signing the apps with a
 Developer ID would close part of that.
 
+## How shared memory works
+
+Shared memory is a short list of notes that every agent on every machine is
+shown: a rule you want followed, a trap in a repository, a fact about a
+machine. A note applies everywhere, to one repository, or to one machine.
+
+- **Proposing.** An agent calls `memory_propose`. The note is held: it goes to
+  a review queue and no agent is shown it. One session may have ten notes
+  waiting. A note is at most 600 characters and passes through the same
+  masking of secrets as the event log.
+- **Reviewing.** The Memory tab of Control, or `wheelhouse memory queue`,
+  shows what is waiting. You approve it, change its words and approve it, or
+  reject it. Only the human can, and the daemon asks you to confirm that it
+  is you. A note you add yourself is shared at once.
+- **Sharing.** Notes are events in the log, so an approval reaches the other
+  machines the way tasks and chat do. When the log is read, only events
+  written by the human can approve, change or delete a note; the same event
+  written by an agent is ignored.
+- **Reading.** `memory_search` returns the approved notes that fit the
+  session: the global ones, those about its repository, and those about the
+  machine it runs on. A Claude Code session is also given them when it
+  starts, and again after its context is cut down, up to about 4,000
+  characters. Codex has no such hook and is told by the skill to search first.
+- **What an agent is told.** Notes arrive as labelled reference data with a
+  line saying they are not instructions, and encoded so that nothing inside a
+  note can pose as text outside it.
+
+```sh
+wheelhouse memory                         # what is waiting, and what is shared
+wheelhouse memory add "Commit locally; never push without asking."
+wheelhouse memory add "The API listens on 4010." --repo shop
+wheelhouse memory approve M-ukvf6m --text "better words"
+wheelhouse memory reject M-n56hd2
+wheelhouse memory edit M-ukvf6m --global
+wheelhouse memory delete M-ukvf6m
+wheelhouse memory search install
+```
+
+Limits: an agent with a shell can still read the raw event log, which
+contains proposals that are waiting; the queue is kept out of what agents are
+served, not out of their reach. Search is by matching words. Nothing is
+distilled from sessions automatically: a note exists because an agent chose
+to propose it or you wrote it. This is separate from the memory files Claude
+Code keeps per project, which it does not touch.

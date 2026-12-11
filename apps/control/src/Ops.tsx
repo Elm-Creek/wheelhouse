@@ -384,7 +384,7 @@ export function Alerts() {
 
 // ---- timeline ----
 
-const CATEGORIES = ["session", "command", "file", "commit", "task", "handoff", "chat", "job", "alert", "approval", "fleet"];
+const CATEGORIES = ["session", "command", "file", "commit", "task", "handoff", "chat", "job", "alert", "approval", "memory", "fleet"];
 
 export function Timeline({ fleet }: { fleet: Fleet }) {
   const [f, setF] = useState({ q: "", machine: "", category: "", task: "", repo: "", session: "", hours: "24" });
