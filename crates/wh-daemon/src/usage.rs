@@ -48,6 +48,20 @@ pub(crate) struct State {
     repos: HashMap<String, String>,
 }
 
+impl State {
+    /// Skill -> times loaded, over the records read (those changed in the last 30 days).
+    pub(crate) fn skill_use(&self) -> std::collections::BTreeMap<String, u32> {
+        let mut out = std::collections::BTreeMap::new();
+        for (_, _, f) in self.cache.values() {
+            for (k, n) in &f.skills {
+                // A plugin's skill is named "plugin:skill"; the folder carries the last part.
+                *out.entry(k.rsplit(':').next().unwrap_or(k).to_string()).or_default() += n;
+            }
+        }
+        out
+    }
+}
+
 /// The repository a directory belongs to: the name of the checkout, also for a worktree of it.
 pub(crate) fn repo_of(cwd: &str) -> String {
     let mut dir = Path::new(cwd);

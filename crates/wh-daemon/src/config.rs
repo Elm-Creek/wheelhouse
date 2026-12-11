@@ -36,6 +36,8 @@ pub struct Timing {
     pub alert_check: Duration,
     /// How often work in progress on claimed tasks is copied to a peer.
     pub wip_push: Duration,
+    /// How often this machine's configuration is scanned for drift.
+    pub drift: Duration,
 }
 
 impl Default for Timing {
@@ -58,6 +60,7 @@ impl Default for Timing {
             usage: Duration::from_secs(60),
             alert_check: Duration::from_secs(15),
             wip_push: Duration::from_secs(900),
+            drift: Duration::from_secs(20),
         }
     }
 }
@@ -91,6 +94,10 @@ pub struct Config {
     /// A machine is not idle while its processor is at or above this percentage.
     pub idle_cpu: f32,
     /// Where Claude Code keeps its transcripts, and Codex its session files.
+    /// The user's home directory, where the agents keep their configuration.
+    pub user_home: PathBuf,
+    /// Whether to ask the installed tools for their versions.
+    pub tool_versions: bool,
     pub claude_dir: PathBuf,
     pub codex_dir: PathBuf,
     /// Ask Codex itself for the account's limits now and then. Off in tests.
@@ -183,6 +190,8 @@ impl Config {
             idle_cpu: 20.0,
             claude_dir: std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude")).join("projects"),
             codex_dir: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex/sessions"),
+            user_home: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()),
+            tool_versions: true,
             codex_poll: true,
             prices: builtin_prices(),
             alert_waiting: Duration::from_secs(600),

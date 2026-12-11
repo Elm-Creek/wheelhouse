@@ -29,6 +29,8 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         // A handoff carries a repository's missing history in one request.
         .route("/peer/v1/handoff/receive", post(handoff_receive).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
         .route("/peer/v1/approve", post(approve))
+        .route("/peer/v1/config/read", post(config_read).layer(DefaultBodyLimit::max(64 * 1024 * 1024)))
+        .route("/peer/v1/config/pull", post(config_pull))
         .route("/peer/v1/wip/{task}", post(wip_store).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(d)
@@ -105,6 +107,21 @@ async fn approve(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) 
     let ans: crate::approvals::Answer = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
     d.approve_from_peer(&ans).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     Ok(Json(serde_json::json!({})))
+}
+
+/// A fellow machine asks for this machine's copy of a configuration item.
+async fn config_read(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<crate::drift::Content>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/config/read", &body)?;
+    let req: crate::drift::ReadReq = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(d.config_read(&req.key).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?))
+}
+
+/// The human, on another machine, asked for an item to be copied to this one.
+async fn config_pull(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/config/pull", &body)?;
+    let req: crate::drift::PullReq = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let hash = d.config_pull(&req).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({"hash": hash})))
 }
 
 async fn hello(State(d): State<Arc<Daemon>>) -> Json<Hello> {

@@ -91,6 +91,8 @@ pub struct FileUsage {
     pub last_ms: u64,
     /// Codex writes the account's limits beside each count.
     pub rate_limits: Option<serde_json::Value>,
+    /// Skill name -> times the agent loaded it.
+    pub skills: BTreeMap<String, u32>,
 }
 
 fn ts_ms(v: &serde_json::Value) -> u64 {
@@ -114,6 +116,13 @@ fn claude_lines(text: &str, per_message: &mut HashMap<String, (u64, String, Toke
             continue;
         }
         let m = &v["message"];
+        for block in m["content"].as_array().into_iter().flatten() {
+            if block["type"] == "tool_use" && block["name"] == "Skill" {
+                if let Some(skill) = block["input"]["skill"].as_str() {
+                    *out.skills.entry(skill.to_string()).or_default() += 1;
+                }
+            }
+        }
         let u = &m["usage"];
         if !u.is_object() {
             continue;

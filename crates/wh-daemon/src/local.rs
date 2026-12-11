@@ -60,6 +60,11 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/notify/test", post(notify_test))
         .route("/v1/notify/pushover", post(notify_set))
         .route("/v1/agent/report", post(agent_report))
+        .route("/v1/drift", get(drift))
+        .route("/v1/drift/diff", get(drift_diff))
+        .route("/v1/drift/copy", post(drift_copy))
+        .route("/v1/drift/standard", post(drift_standard))
+        .route("/v1/drift/profile", post(drift_profile))
         .with_state(d)
 }
 
@@ -421,4 +426,40 @@ struct AnswerBody {
 
 async fn approve(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(b): Json<AnswerBody>) -> Res<wh_core::api::Approval> {
     user(d.approve(&caller(&h), &id, &b.answer).await)
+}
+
+async fn drift(State(d): State<Arc<Daemon>>) -> Res<wh_core::api::DriftView> {
+    user(d.drift_view())
+}
+
+#[derive(Deserialize)]
+struct DiffQuery {
+    key: String,
+    a: String,
+    b: String,
+}
+
+async fn drift_diff(State(d): State<Arc<Daemon>>, Query(q): Query<DiffQuery>) -> Res<Vec<wh_core::api::FileDiff>> {
+    user(d.drift_diff(&q.key, &q.a, &q.b).await)
+}
+
+async fn drift_copy(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<crate::drift::CopyReq>) -> Res<crate::drift::CopyResult> {
+    user(d.drift_copy(&caller(&h), &b).await)
+}
+
+#[derive(Deserialize)]
+struct MarkBody {
+    key: String,
+    #[serde(default)]
+    machine: String,
+    #[serde(default)]
+    on: bool,
+}
+
+async fn drift_standard(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<MarkBody>) -> Res<serde_json::Value> {
+    user(d.drift_standard(&caller(&h), &b.key, &b.machine).map(|_| serde_json::json!({})))
+}
+
+async fn drift_profile(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<MarkBody>) -> Res<serde_json::Value> {
+    user(d.drift_profile(&caller(&h), &b.key, b.on).map(|_| serde_json::json!({})))
 }

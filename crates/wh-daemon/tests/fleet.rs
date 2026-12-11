@@ -54,10 +54,13 @@ async fn node_with(name: &str, tweak: impl FnOnce(&mut Config)) -> Node {
         usage: Duration::from_millis(300),
         alert_check: Duration::from_millis(300),
         wip_push: Duration::from_millis(600),
+        drift: Duration::from_millis(300),
     };
     cfg.claude_dir = home.join("claude");
     cfg.codex_dir = home.join("codex");
     cfg.codex_poll = false;
+    cfg.user_home = home.join("user");
+    cfg.tool_versions = false;
     cfg.desktop_notify = false;
     cfg.idle_cpu = 101.0;
     cfg.repos_dir = home.join("repos");
@@ -802,5 +805,91 @@ async fn the_timeline_records_what_agents_do_and_only_the_human_approves() {
     hook("PostToolUse", "Bash", serde_json::json!({"command": "git push --force origin main"})).unwrap();
     assert!(alfred.d().approvals(false).unwrap().is_empty());
     assert_eq!(alfred.d().approvals(true).unwrap()[0].answer, "local");
+    stop(vec![batman, alfred, robin]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_edited_skill_shows_as_drift_and_one_action_brings_the_others_in_line() {
+    let (batman, alfred, robin) = fleet().await;
+    let all = [&batman, &alfred, &robin];
+    let skill = |n: &Node| n.home.join("user/.claude/skills/deploy");
+    for n in all {
+        std::fs::create_dir_all(skill(n).join("scripts")).unwrap();
+        std::fs::write(skill(n).join("SKILL.md"), format!("---\nname: deploy\n---\nRun {}/bin/deploy and wait.\n", n.home.join("user").display())).unwrap();
+        std::fs::write(skill(n).join("scripts/go.sh"), "#!/bin/sh\necho go\n").unwrap();
+        std::fs::write(n.home.join("user/.claude/CLAUDE.md"), "Be brief.\n").unwrap();
+        std::fs::write(n.home.join("user/.claude.json"), r#"{"mcpServers":{"search":{"command":"npx","env":{"SEARCH_API_KEY":"PLANTED-SECRET-drift111"}}}}"#).unwrap();
+    }
+    let row = |n: &Node, key: &str| n.d().drift_view().unwrap().rows.into_iter().find(|r| r.key == key);
+    let key = "claude-code/skill/deploy";
+    until("every machine to report the same skill", Duration::from_secs(10), || row(&robin, key).is_some_and(|r| r.cells.len() == 3 && r.status == "same")).await;
+    assert_eq!(row(&robin, "claude-code/mcp/search").unwrap().status, "same");
+    assert!(!row(&robin, "claude-code/mcp/search").unwrap().copyable);
+
+    // Someone edits the skill on Alfred; the report on another machine shows it.
+    std::fs::write(skill(&alfred).join("scripts/go.sh"), "#!/bin/sh\necho went\n").unwrap();
+    std::fs::write(skill(&alfred).join("notes.md"), "new file\n").unwrap();
+    until("the edit to show as drift", Duration::from_secs(10), || row(&batman, key).is_some_and(|r| r.status == "differs")).await;
+    let diff = batman.d().drift_diff(key, "alfred", "robin").await.unwrap();
+    assert_eq!(diff.len(), 2, "{diff:#?}");
+    assert!(diff.iter().any(|f| f.path == "scripts/go.sh" && f.diff.contains("-echo went") && f.diff.contains("+echo go")));
+    assert!(diff.iter().any(|f| f.path == "notes.md" && f.state == "only on alfred"));
+    // Credentials inside a server's settings are hidden when shown.
+    std::fs::write(robin.home.join("user/.claude.json"), r#"{"mcpServers":{"search":{"command":"npx","env":{"SEARCH_API_KEY":"PLANTED-SECRET-drift222"}}}}"#).unwrap();
+    until("the server settings to differ", Duration::from_secs(10), || row(&batman, "claude-code/mcp/search").is_some_and(|r| r.status == "differs")).await;
+    let shown = format!("{:?}", batman.d().drift_diff("claude-code/mcp/search", "alfred", "robin").await.unwrap());
+    assert!(!shown.contains("PLANTED"), "{shown}");
+
+    // An agent cannot copy; the human brings the others in line with one action.
+    let copy = |from: &str| wh_daemon::drift::CopyReq { key: key.into(), from: from.into(), to: vec![] };
+    assert!(batman.d().drift_copy(&Caller::session("block:evil#1", "claude-code"), &copy("alfred")).await.is_err());
+    assert!(batman.d().drift_copy(&Caller::human(), &wh_daemon::drift::CopyReq { key: "claude-code/mcp/search".into(), from: "alfred".into(), to: vec![] }).await.is_err());
+    let done = batman.d().drift_copy(&Caller::human(), &copy("alfred")).await.unwrap();
+    assert_eq!((done.copied.len(), done.failed.len()), (2, 0), "{:?}", done.failed);
+    until("the report to show them in line", Duration::from_secs(10), || row(&robin, key).is_some_and(|r| r.status == "same")).await;
+    for n in [&batman, &robin] {
+        assert_eq!(std::fs::read_to_string(skill(n).join("scripts/go.sh")).unwrap(), "#!/bin/sh\necho went\n");
+        assert!(skill(n).join("notes.md").exists());
+        // The home directory inside the text became the receiving machine's own.
+        assert!(std::fs::read_to_string(skill(n).join("SKILL.md")).unwrap().contains(&n.home.join("user").display().to_string()));
+        assert!(std::fs::read_dir(n.home.join("replaced")).unwrap().count() == 1, "what was replaced is kept");
+    }
+
+    // In the sync profile, a later edit on one machine follows to the others by itself...
+    let notes = "claude-code/instructions/CLAUDE.md";
+    assert!(alfred.d().drift_profile(&Caller::session("block:evil#1", "claude-code"), notes, true).is_err());
+    alfred.d().drift_profile(&Caller::human(), notes, true).unwrap();
+    until("the machines to note they match", Duration::from_secs(10), || converged(&all) && row(&robin, notes).is_some_and(|r| r.in_profile && r.status == "same")).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    std::fs::write(robin.home.join("user/.claude/CLAUDE.md"), "Be brief. Cite files.\n").unwrap();
+    until("the edit to follow to the others", Duration::from_secs(15), || all.iter().all(|n| std::fs::read_to_string(n.home.join("user/.claude/CLAUDE.md")).unwrap() == "Be brief. Cite files.\n")).await;
+    until("the report to settle", Duration::from_secs(10), || row(&alfred, notes).is_some_and(|r| r.status == "same")).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    // ...but two machines edited apart are reported, never overwritten.
+    for other in [&alfred, &robin] {
+        batman.d().set_blocked(&other.d().id, true);
+        other.d().set_blocked(&batman.d().id, true);
+    }
+    std::fs::write(batman.home.join("user/.claude/CLAUDE.md"), "Be brief. Batman's rule.\n").unwrap();
+    std::fs::write(alfred.home.join("user/.claude/CLAUDE.md"), "Be brief. Alfred's rule.\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    for other in [&alfred, &robin] {
+        batman.d().set_blocked(&other.d().id, false);
+        other.d().set_blocked(&batman.d().id, false);
+    }
+    until("the conflict to raise an alert", Duration::from_secs(15), || robin.d().alerts(false).unwrap().iter().any(|a| a.kind == "drift")).await;
+    assert_eq!(std::fs::read_to_string(batman.home.join("user/.claude/CLAUDE.md")).unwrap(), "Be brief. Batman's rule.\n");
+    assert_eq!(std::fs::read_to_string(alfred.home.join("user/.claude/CLAUDE.md")).unwrap(), "Be brief. Alfred's rule.\n");
+    // The human picks one; the alert ends.
+    robin.d().drift_copy(&Caller::human(), &wh_daemon::drift::CopyReq { key: notes.into(), from: "batman".into(), to: vec![] }).await.unwrap();
+    until("the conflict alert to clear", Duration::from_secs(15), || robin.d().alerts(false).unwrap().iter().all(|a| a.kind != "drift")).await;
+    assert_eq!(std::fs::read_to_string(alfred.home.join("user/.claude/CLAUDE.md")).unwrap(), "Be brief. Batman's rule.\n");
+
+    // No content, and no credential, ever entered a log.
+    for n in all {
+        for ev in n.d().store.recent("", 10_000).unwrap() {
+            assert!(!ev.payload.get().contains("PLANTED") && !ev.payload.get().contains("echo went"), "{}", ev.payload.get());
+        }
+    }
     stop(vec![batman, alfred, robin]).await;
 }

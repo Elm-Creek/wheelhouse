@@ -55,10 +55,16 @@ pub fn redact(text: &str) -> String {
             out.push(word.to_string());
             continue;
         }
+        // NAME = value and NAME: value, written with spaces
+        if mask_next && (word == "=" || word == ":") {
+            out.push(word.to_string());
+            continue;
+        }
         if mask_next && !word.is_empty() {
             mask_next = false;
             if !word.starts_with('-') {
-                out.push(MASK.to_string());
+                // A value at the end of a line keeps the line break after it.
+                out.push(format!("{MASK}{}", word.find('\n').map(|i| &word[i..]).unwrap_or("")));
                 continue;
             }
         }
@@ -179,6 +185,9 @@ fn describe(ev: &Event, names: &HashMap<String, String>) -> Option<(&'static str
         "job.removed" => ("job", format!("removed job {}", name(&[s("job"), s("id")].concat()))),
         "job.run.started" => ("job", format!("job {} started", name(str_of(p, "run")))),
         "job.run.finished" => ("job", format!("job {} {}{}", name(str_of(p, "run")), s("state"), if s("reason").is_empty() { String::new() } else { format!(" ({})", s("reason")) })),
+        "drift.copied" => ("config", format!("copied {} from {} to {}{}", s("key"), name(&s("from")), name(&s("to")), if s("why") == "profile" { " (sync profile)" } else { "" })),
+        "drift.standard" => ("config", if s("machine").is_empty() { format!("cleared the standard for {}", s("key")) } else { format!("marked {}'s copy of {} as the standard", name(&s("machine")), s("key")) }),
+        "drift.profile" => ("config", format!("{} {} the sync profile", if p["on"] == true { "added" } else { "removed" }, if p["on"] == true { format!("{} to", s("key")) } else { format!("{} from", s("key")) })),
         "alert.raised" => ("alert", format!("alert: {}", if s("title").is_empty() { s("text") } else { s("title") })),
         "alert.cleared" => ("alert", format!("alert cleared: {}", s("key").split(':').next().unwrap_or_default())),
         "alert.acked" => ("alert", "alert acknowledged".into()),

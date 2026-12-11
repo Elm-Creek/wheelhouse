@@ -200,6 +200,12 @@ impl Daemon {
             add(Raise { key: format!("task-failed:{me}/{}", t.id), kind: "task_failed".into(), title: format!("Task {} failed", t.id), detail: format!("{}{}", t.title, if t.summary.is_empty() { String::new() } else { format!(": {}", t.summary) }), machine: me.clone(), task: t.id.clone(), ..Default::default() });
         }
 
+        // Sync-profile items this machine will not overwrite by itself.
+        mine.push(format!("drift:{me}/"));
+        for (key, why) in self.drift.lock().unwrap().conflicts.iter() {
+            add(Raise { key: format!("drift:{me}/{key}"), kind: "drift".into(), title: format!("{} is out of step on {}", key.rsplit('/').next().unwrap_or(key), self.name), detail: format!("{key}: {why}. Open the drift report, look at the difference, and copy the version you want."), machine: me.clone(), ..Default::default() });
+        }
+
         // The fleet, watched by the first machine that is up.
         let leader = view.machines.iter().find(|m| m.status != "offline").is_some_and(|m| m.is_self);
         if leader {

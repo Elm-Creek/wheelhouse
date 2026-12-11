@@ -655,3 +655,81 @@ pub struct Approval {
     #[serde(default)]
     pub answered_ms: u64,
 }
+
+/// One thing on a machine that can drift: a skill, hook, command, subagent,
+/// MCP server, settings file or instruction file.
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct ConfigItem {
+    /// "<agent>/<kind>/<name>", the same on every machine.
+    pub key: String,
+    pub kind: String,
+    pub agent: String,
+    pub name: String,
+    pub path: String,
+    /// Short content hash, taken with the home directory's path replaced.
+    pub hash: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub modified_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct DriftMachine {
+    pub id: String,
+    pub name: String,
+    pub online: bool,
+    /// Whether it has published an inventory.
+    pub reported: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct DriftCell {
+    pub machine: String,
+    /// Empty when the machine does not have the item.
+    pub hash: String,
+    pub modified_ms: u64,
+    pub size: u64,
+    /// Times a skill was used there in the last 30 days.
+    pub uses: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct DriftRow {
+    pub key: String,
+    pub kind: String,
+    pub agent: String,
+    pub name: String,
+    /// One per machine that has reported, in the order of `DriftView.machines`.
+    pub cells: Vec<DriftCell>,
+    /// "same", "differs" or "missing" (the same wherever it exists, but absent somewhere).
+    pub status: String,
+    /// Machine whose copy is marked as the standard, if any.
+    pub standard: String,
+    pub in_profile: bool,
+    pub copyable: bool,
+    /// Why the answering machine will not bring a profile item in step by itself.
+    pub conflict: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct VersionRow {
+    pub tool: String,
+    pub cells: Vec<String>,
+    pub differs: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct DriftView {
+    pub machines: Vec<DriftMachine>,
+    pub rows: Vec<DriftRow>,
+    pub versions: Vec<VersionRow>,
+    pub now_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct FileDiff {
+    pub path: String,
+    pub state: String,
+    pub diff: String,
+}
