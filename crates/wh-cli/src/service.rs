@@ -44,7 +44,7 @@ mod imp {
         std::fs::create_dir_all(home)?;
         // launchd starts programs with a bare PATH; pass on the one that can
         // find rex, tailscale and git.
-        let path = std::env::var("PATH").unwrap_or_default();
+        let path = super::service_path();
         let plist = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -137,7 +137,7 @@ mod imp {
             "[Unit]\nDescription=Wheelhouse daemon ({LABEL})\nAfter=network-online.target\n\n[Service]\nExecStart=\"{}\" --home \"{}\"\nEnvironment=PATH={}\nRestart=always\nRestartSec=2\n\n[Install]\nWantedBy=default.target\n",
             bin.display(),
             home.display(),
-            std::env::var("PATH").unwrap_or_default()
+            super::service_path()
         );
         let p = unit_path();
         std::fs::create_dir_all(p.parent().unwrap())?;
@@ -164,3 +164,32 @@ mod imp {
 }
 
 pub use imp::{install, restart, uninstall};
+
+/// The PATH the daemon runs with: this process's, then whatever the user's
+/// own shell adds when it starts for a terminal (node version managers and
+/// the like, which a script run over ssh does not get).
+#[allow(dead_code)]
+fn service_path() -> String {
+    let mut dirs: Vec<String> = Vec::new();
+    let mut add = |p: &str| {
+        for d in p.split(':').filter(|d| d.starts_with('/')) {
+            if !dirs.iter().any(|x| x == d) {
+                dirs.push(d.to_string());
+            }
+        }
+    };
+    add(&std::env::var("PATH").unwrap_or_default());
+    if let Ok(shell) = std::env::var("SHELL") {
+        if let Ok(out) = std::process::Command::new(shell)
+            .args(["-lic", "printf '\\n%s' \"$PATH\""])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+        {
+            if let Some(last) = String::from_utf8_lossy(&out.stdout).lines().last() {
+                add(last);
+            }
+        }
+    }
+    dirs.join(":")
+}
