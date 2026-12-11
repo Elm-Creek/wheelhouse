@@ -35,6 +35,9 @@ const TOOLS: &[Tool] = &[
     Tool { app: "control", name: "chat_read", about: "Read recent messages in a room.", args: &[("room", "string", false, "\"fleet\" (default), a task id, or a session's short name"), ("limit", "integer", false, "how many, default 20")] },
     Tool { app: "control", name: "chat_unread", about: "Messages addressed to this session that it has not seen. Each says whether it is from the human (an instruction) or another agent (information).", args: &[] },
     Tool { app: "control", name: "job_report", about: "Report the result of the idle or scheduled job this session is running, then stop.", args: &[("result", "string", true, "what you found or did, in a few sentences")] },
+    Tool { app: "control", name: "preview_list", about: "Dev servers that sessions are running (listening ports) and the links that share them.", args: &[] },
+    Tool { app: "control", name: "preview_share", about: "Share a dev server on the human's private network, so they can open it from their other devices. Returns the link. Only the human can make a public link; ask them if one is needed.", args: &[("port", "integer", true, "the port your server listens on"), ("hours", "number", false, "end the link after this many hours; default is until revoked")] },
+    Tool { app: "control", name: "preview_revoke", about: "End a link this session shared.", args: &[("id", "string", true, "the link's id, like P-1a2b3c")] },
     Tool { app: "control", name: "handoff_request", about: "Ask to move this session and its task to another machine. You will then be asked for a handoff note.", args: &[("to", "string", true, "target machine name")] },
     Tool { app: "control", name: "handoff_note", about: "Write the handoff note you were asked for: what is done, what is left, what the next agent must know.", args: &[("note", "string", true, "the note")] },
 ];
@@ -179,6 +182,33 @@ async fn call(c: &Client, name: &str, a: &Value) -> Result<String> {
         "job_report" => {
             let _: Value = c.post("/v1/jobs/report", &json!({"result": need(a, "result")?})).await?;
             "report received; stop now".into()
+        }
+        "preview_list" => {
+            let ports: Value = c.get("/v1/ports").await?;
+            let links: Value = c.get("/v1/previews").await?;
+            let mut out = String::new();
+            for p in ports.as_array().into_iter().flatten() {
+                out.push_str(&format!("{} port {} ({}) {} {}\n", text(p, "machine_name"), p["port"], text(p, "command"), text(p, "repo"), text(p, "task")));
+            }
+            for l in links.as_array().into_iter().flatten() {
+                out.push_str(&format!("link {} {} -> {} port {}{}\n", text(l, "id"), text(l, "url"), text(l, "machine_name"), l["port"], if l["public"] == true { " (public)" } else { " (private network)" }));
+            }
+            if out.is_empty() {
+                "no session is running a server, and nothing is shared".into()
+            } else {
+                out
+            }
+        }
+        "preview_share" => {
+            let port = a.get("port").and_then(|p| p.as_u64()).ok_or_else(|| anyhow!("port is required"))?;
+            let v: Value = c.post("/v1/previews", &json!({"port": port, "public": false, "hours": a.get("hours").and_then(|h| h.as_f64())})).await?;
+            format!("{} {} (opens on the human's own devices on the private network)", text(&v, "id"), text(&v, "url"))
+        }
+        "preview_revoke" => {
+            let id = need(a, "id")?;
+            let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+            let _: Value = c.post(&format!("/v1/previews/{safe}/revoke"), &json!({})).await?;
+            format!("{safe} has ended")
         }
         "handoff_request" => {
             let me = c.identity().ok_or_else(|| anyhow!("this is not an agent session"))?.session.clone();

@@ -2,6 +2,7 @@
 
 mod agents;
 mod chat;
+mod config;
 mod ops;
 mod dash;
 mod fmt;
@@ -170,6 +171,27 @@ enum Cmd {
         /// Words to look for
         search: Option<String>,
     },
+    /// Where machines' skills, hooks, commands, MCP servers, settings and versions differ
+    Drift {
+        /// Also list items that are the same everywhere
+        #[arg(long)]
+        all: bool,
+        #[command(subcommand)]
+        cmd: Option<DriftCmd>,
+    },
+    /// Which credentials exist on which machine. Values are never shown.
+    Keys {
+        /// Only this kind: env, dotenv, login, ssh or cloud
+        #[arg(long)]
+        kind: Option<String>,
+        #[command(subcommand)]
+        cmd: Option<KeysCmd>,
+    },
+    /// Dev servers that sessions are running, and the links that share them
+    Preview {
+        #[command(subcommand)]
+        cmd: Option<PreviewCmd>,
+    },
     /// The phone channel for alerts
     Notify {
         #[command(subcommand)]
@@ -200,6 +222,61 @@ enum Cmd {
 enum AlertsCmd {
     /// Mark an alert as seen: its key, or "all"
     Ack { key: String },
+}
+
+#[derive(Subcommand)]
+enum DriftCmd {
+    /// Show what differs between two machines' copies of an item
+    Diff { item: String, a: String, b: String },
+    /// Copy one machine's version of an item over the others'. Only the human can.
+    Copy {
+        item: String,
+        #[arg(long)]
+        from: String,
+        /// Machines to copy to; default is every other machine that is online
+        #[arg(long)]
+        to: Vec<String>,
+    },
+    /// Mark a machine's copy as the standard, or "none" to clear
+    Standard { item: String, machine: String },
+    /// Keep an item identical on every machine, or stop: add or remove
+    Profile { action: String, item: String },
+}
+
+#[derive(Subcommand)]
+enum KeysCmd {
+    /// Copy one credential straight from one machine to another. Only the human can.
+    Copy {
+        name: String,
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        /// Where it is, when the name exists in more than one place (as listed under WHERE)
+        #[arg(long = "where")]
+        location: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PreviewCmd {
+    /// Share a port a session is listening on
+    Share {
+        port: u16,
+        /// The machine the server runs on; default is this one
+        #[arg(long)]
+        machine: Option<String>,
+        /// An internet link for other people. Only the human can. Ends after 24 hours unless --hours says otherwise.
+        #[arg(long)]
+        public: bool,
+        #[arg(long)]
+        hours: Option<f64>,
+        /// Ask for a password, read from standard input
+        #[arg(long)]
+        password: bool,
+    },
+    /// End a link
+    Revoke { id: String },
 }
 
 #[derive(Subcommand)]
@@ -430,6 +507,8 @@ enum LogCmd {
     Digest,
     /// Re-check every signature and hash link held on this machine.
     Verify,
+    /// Look for strings, read from standard input, anywhere in the log and shared state. For checking with planted test values that no secret was recorded.
+    Scan,
 }
 
 #[derive(Subcommand)]
@@ -549,6 +628,7 @@ async fn run(cli: Cli) -> Result<()> {
             }
             println!("{}  {} events from {} machine{}", d.digest, d.events, d.heads.len(), if d.heads.len() == 1 { "" } else { "s" });
         }
+        Cmd::Log { cmd: LogCmd::Scan } => config::log_scan(&c).await?,
         Cmd::Log { cmd: LogCmd::Verify } => {
             let v = c.verify().await?;
             if json {
@@ -690,6 +770,16 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Approve { id, rest_of_task } => ops::approve(&c, &id, if rest_of_task { "allow_task" } else { "allow" }).await?,
         Cmd::Deny { id } => ops::approve(&c, &id, "deny").await?,
         Cmd::Timeline { machine, session, task, repo, category, hours, limit, search } => ops::timeline(&c, ops::TimelineArgs { machine, session, task, repo, category, search, hours, limit }, json).await?,
+        Cmd::Drift { all, cmd: None } => config::drift(&c, all, json).await?,
+        Cmd::Drift { cmd: Some(DriftCmd::Diff { item, a, b }), .. } => config::drift_diff(&c, &item, &a, &b).await?,
+        Cmd::Drift { cmd: Some(DriftCmd::Copy { item, from, to }), .. } => config::drift_copy(&c, &item, &from, to).await?,
+        Cmd::Drift { cmd: Some(DriftCmd::Standard { item, machine }), .. } => config::drift_standard(&c, &item, &machine).await?,
+        Cmd::Drift { cmd: Some(DriftCmd::Profile { action, item }), .. } => config::drift_profile(&c, &item, action != "remove").await?,
+        Cmd::Keys { kind, cmd: None } => config::keys(&c, kind, json).await?,
+        Cmd::Keys { cmd: Some(KeysCmd::Copy { name, from, to, location }), .. } => config::key_copy(&c, &name, location, &from, &to).await?,
+        Cmd::Preview { cmd: None } => config::ports(&c, json).await?,
+        Cmd::Preview { cmd: Some(PreviewCmd::Share { port, machine, public, hours, password }) } => config::preview_share(&c, machine, port, public, hours, password).await?,
+        Cmd::Preview { cmd: Some(PreviewCmd::Revoke { id }) } => config::preview_revoke(&c, &id).await?,
         Cmd::Notify { cmd: NotifyCmd::Test } => ops::notify_test(&c).await?,
         Cmd::Notify { cmd: NotifyCmd::Pushover } => ops::notify_pushover(&c).await?,
         Cmd::Mcp => mcp::serve(c).await?,

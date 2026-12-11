@@ -54,9 +54,9 @@ async fn node_with(name: &str, tweak: impl FnOnce(&mut Config)) -> Node {
         usage: Duration::from_millis(300),
         alert_check: Duration::from_millis(300),
         wip_push: Duration::from_millis(600),
-        drift: Duration::from_millis(300),
-        keys: Duration::from_millis(300),
-        ports: Duration::from_millis(200),
+        drift: Duration::from_millis(600),
+        keys: Duration::from_millis(800),
+        ports: Duration::from_millis(500),
     };
     cfg.claude_dir = home.join("claude");
     cfg.codex_dir = home.join("codex");
@@ -291,7 +291,7 @@ async fn send_to_moves_uncommitted_work_and_the_task() {
     let agent = agent_on(&batman, "block:src#7", &repo.to_string_lossy());
     let task = batman.d().task_create(&Caller::human(), new_task("finish the demo")).await.unwrap();
     batman.d().task_claim(&agent, &task.id).await.unwrap();
-    until("robin to know batman's session", Duration::from_secs(5), || robin.d().fleet_view().unwrap().sessions.iter().any(|s| s.session.id == "block:src#7" && s.task_id == task.id)).await;
+    until("the others to know batman's session", Duration::from_secs(5), || [&robin, &alfred].iter().all(|n| n.d().fleet_view().unwrap().sessions.iter().any(|s| s.session.id == "block:src#7" && s.task_id == task.id))).await;
 
     // The human presses "Send to robin" on alfred, which has neither the session nor the target.
     let id = alfred.d().send(wh_daemon::SendRequest { task: Some(task.id.clone()), to: "robin".into(), ..Default::default() }).await.unwrap();
