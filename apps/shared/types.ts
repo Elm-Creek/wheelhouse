@@ -106,6 +106,7 @@ export interface Task {
   lost_claims: { session: string; machine: string; ts_ms: number }[];
   summary: string;
   handoff_note: string;
+  auto_reassign: boolean;
   created_ms: number;
   updated_ms: number;
   mismatch: string;

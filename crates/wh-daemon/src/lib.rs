@@ -4,6 +4,8 @@
 //! on the private network for other daemons.
 
 pub mod alerts;
+pub mod approvals;
+pub mod audit;
 pub mod config;
 mod failover;
 mod handoff;
@@ -274,6 +276,7 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     tasks.push(tokio::spawn(usage::scan(daemon.clone())));
     tasks.push(tokio::spawn(alerts::watch(daemon.clone())));
     tasks.push(tokio::spawn(failover::watch(daemon.clone())));
+    tasks.push(tokio::spawn(audit::commits(daemon.clone())));
     Ok(Handle { daemon, tasks })
 }
 

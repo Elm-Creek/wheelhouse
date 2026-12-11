@@ -166,33 +166,34 @@ impl Daemon {
         usage::price(model, &self.cfg.prices).map(|p| usage::cost(t, p))
     }
 
-    /// An agent's hook or status line told us something about its session.
-    pub fn agent_report(&self, session: &str, input: &serde_json::Value) -> Result<()> {
-        let mut st = self.usage.lock().unwrap();
-        if let Some(path) = input["transcript_path"].as_str().filter(|p| !p.is_empty()) {
-            if !session.is_empty()
-                && st
-                    .transcripts
-                    .get(block(session))
-                    .is_none_or(|p| p != Path::new(path))
-            {
-                st.transcripts
-                    .insert(block(session).to_string(), PathBuf::from(path));
-                let _ = self
-                    .store
-                    .meta_set("transcripts", &serde_json::to_string(&st.transcripts)?);
+    /// An agent's hook or status line told us something about its session. Returns what the
+    /// hook should print for the agent, if anything.
+    pub fn agent_report(&self, session: &str, agent: &str, input: &serde_json::Value) -> Result<Option<serde_json::Value>> {
+        {
+            let mut st = self.usage.lock().unwrap();
+            if let Some(path) = input["transcript_path"].as_str().filter(|p| !p.is_empty()) {
+                if !session.is_empty() && st.transcripts.get(block(session)).is_none_or(|p| p != Path::new(path)) {
+                    st.transcripts.insert(block(session).to_string(), PathBuf::from(path));
+                    let _ = self.store.meta_set("transcripts", &serde_json::to_string(&st.transcripts)?);
+                }
+            }
+            if let (Some(id), Some(cost)) = (input["session_id"].as_str(), input["cost"]["total_cost_usd"].as_f64()) {
+                st.agent_cost.insert(id.to_string(), cost);
+            }
+            if let Some(q) = claude_quota(&input["rate_limits"], wh_core::now_ms()) {
+                st.reported.insert("claude-code".into(), q);
             }
         }
-        if let (Some(id), Some(cost)) = (
-            input["session_id"].as_str(),
-            input["cost"]["total_cost_usd"].as_f64(),
-        ) {
-            st.agent_cost.insert(id.to_string(), cost);
+        match input["hook_event_name"].as_str().unwrap_or_default() {
+            "PermissionRequest" => return self.approval_request(session, agent, input),
+            "PostToolUse" => {
+                self.approvals_settle(session)?;
+                self.audit_tool(session, input)?;
+            }
+            "Stop" | "UserPromptSubmit" => self.approvals_settle(session)?,
+            _ => {}
         }
-        if let Some(q) = claude_quota(&input["rate_limits"], wh_core::now_ms()) {
-            st.reported.insert("claude-code".into(), q);
-        }
-        Ok(())
+        Ok(None)
     }
 
     /// Read what changed on disk and work out the totals.

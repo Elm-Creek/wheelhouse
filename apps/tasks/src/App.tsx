@@ -64,7 +64,7 @@ function Card({ t, names, now, onOpen }: { t: Task; names: Names; now: number; o
 }
 
 function NewTask({ onDone, onCancel }: { onDone: (t: Task) => void; onCancel: () => void }) {
-  const [form, setForm] = useState({ title: "", url: "", description: "", repo: "", priority: 2, tags: "", backlog: false });
+  const [form, setForm] = useState({ title: "", url: "", description: "", repo: "", priority: 2, tags: "", backlog: false, auto_reassign: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (k: keyof typeof form, v: string | number | boolean) => setForm((f) => ({ ...f, [k]: v }));
@@ -84,6 +84,7 @@ function NewTask({ onDone, onCancel }: { onDone: (t: Task) => void; onCancel: ()
           priority: form.priority,
           tags: tags.length ? tags : undefined,
           status: form.backlog ? "backlog" : undefined,
+          auto_reassign: form.auto_reassign || undefined,
         }),
       );
     } catch (err) {
@@ -129,6 +130,10 @@ function NewTask({ onDone, onCancel }: { onDone: (t: Task) => void; onCancel: ()
       <label className="check">
         <input type="checkbox" checked={form.backlog} onChange={(e) => set("backlog", e.target.checked)} />
         Put it in the backlog instead of Ready
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={form.auto_reassign} onChange={(e) => set("auto_reassign", e.target.checked)} />
+        If its machine goes offline, let another machine pick it up without asking
       </label>
       {error && (
         <p className="banner" role="alert">
@@ -221,6 +226,7 @@ function Detail({ id, names, now, onClose, onChanged }: { id: string; names: Nam
       {task.handoff_note && <p className="prose"><strong>Handoff note:</strong> {task.handoff_note}</p>}
 
       <div className="actions">
+        <button onClick={() => act("change the task", () => go("update", { auto_reassign: !task.auto_reassign }))}>{task.auto_reassign ? "Stop auto-reassign" : "Auto-reassign if its machine goes offline"}</button>
         {task.status === "backlog" && <button onClick={() => act("move the task", () => go("update", { status: "ready" }))}>Move to Ready</button>}
         {task.status === "ready" && <button onClick={() => act("move the task", () => go("update", { status: "backlog" }))}>Move to Backlog</button>}
         {task.owner && !closed && <button onClick={() => act("release the task", () => go("release"))}>Release to Ready</button>}

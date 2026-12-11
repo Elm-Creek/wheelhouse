@@ -5,7 +5,7 @@ use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use wh_client::Client;
-use wh_core::api::{Quota, Tokens, UsageView};
+use wh_core::api::{Alert, Approval, AuditEntry, Quota, Tokens, UsageView};
 
 pub fn count(n: u64) -> String {
     match n {
@@ -121,4 +121,121 @@ pub async fn statusline(c: &Client) {
         let _ = stdin.write_all(input.as_bytes());
     }
     let _ = child.wait();
+}
+
+pub async fn alerts(c: &Client, all: bool, json: bool) -> Result<()> {
+    let list: Vec<Alert> = c.get(&format!("/v1/alerts?all={all}")).await?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&list)?);
+        return Ok(());
+    }
+    if list.is_empty() {
+        println!("No open alerts.");
+    }
+    let now = wh_core::now_ms();
+    for a in &list {
+        let state = if !a.open() { "cleared" } else if a.acked_ms > 0 { "seen" } else { "OPEN" };
+        println!("{state:<8} {} ago  {}{}", ago(now.saturating_sub(a.raised_ms)), a.title, if a.detail.is_empty() { String::new() } else { format!("\n           {}", clip(&a.detail, 200)) });
+        if a.open() && a.acked_ms == 0 {
+            println!("           acknowledge with: wheelhouse alerts ack '{}'", a.key);
+        }
+    }
+    Ok(())
+}
+
+pub async fn alert_ack(c: &Client, key: &str) -> Result<()> {
+    let v: Value = c.post("/v1/alerts/ack", &serde_json::json!({"key": key})).await?;
+    println!("Acknowledged {}.", v["acknowledged"]);
+    Ok(())
+}
+
+fn approval_line(a: &Approval, now: u64) -> String {
+    let tier = match a.tier {
+        1 => "tier 1, routine",
+        2 => "tier 2, outside the repository or on the network",
+        _ => "tier 3, irreversible or sensitive",
+    };
+    let what = if a.task.is_empty() { a.repo.clone() } else { format!("{} {}", a.task, a.repo) };
+    let answer = if a.answer.is_empty() { String::new() } else { format!("  [{}]", a.answer) };
+    format!("{}  {} on {} ({what}) · {} ago · {tier}: {}{answer}\n    {}: {}", a.id, a.agent, a.machine_name, ago(now.saturating_sub(a.asked_ms)), a.why, a.tool, a.action)
+}
+
+pub async fn approvals(c: &Client, all: bool, json: bool) -> Result<()> {
+    let list: Vec<Approval> = c.get(&format!("/v1/approvals?all={all}")).await?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&list)?);
+        return Ok(());
+    }
+    if list.is_empty() {
+        println!("Nothing is waiting for approval.");
+    }
+    let now = wh_core::now_ms();
+    for a in &list {
+        println!("{}", approval_line(a, now));
+    }
+    Ok(())
+}
+
+pub async fn approve(c: &Client, id: &str, answer: &str) -> Result<()> {
+    let a: Approval = c.post(&format!("/v1/approvals/{}", crate::tasks::enc(id)), &serde_json::json!({"answer": answer})).await?;
+    println!("{}", approval_line(&a, wh_core::now_ms()));
+    Ok(())
+}
+
+pub struct TimelineArgs {
+    pub machine: Option<String>,
+    pub session: Option<String>,
+    pub task: Option<String>,
+    pub repo: Option<String>,
+    pub category: Option<String>,
+    pub search: Option<String>,
+    pub hours: Option<f64>,
+    pub limit: usize,
+}
+
+pub async fn timeline(c: &Client, t: TimelineArgs, json: bool) -> Result<()> {
+    let enc = crate::tasks::enc;
+    let mut q = format!("limit={}", t.limit);
+    for (k, v) in [("machine", &t.machine), ("session", &t.session), ("task", &t.task), ("repo", &t.repo), ("category", &t.category), ("q", &t.search)] {
+        if let Some(v) = v {
+            q.push_str(&format!("&{k}={}", enc(v)));
+        }
+    }
+    if let Some(h) = t.hours {
+        q.push_str(&format!("&since_ms={}", wh_core::now_ms().saturating_sub((h * 3_600_000.0) as u64)));
+    }
+    let list: Vec<AuditEntry> = c.get(&format!("/v1/audit?{q}")).await?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&list)?);
+        return Ok(());
+    }
+    if list.is_empty() {
+        println!("Nothing matches.");
+    }
+    // Oldest first reads as a story; the newest is nearest the prompt.
+    for e in list.iter().rev() {
+        let ctx: Vec<&str> = [e.task.as_str(), e.repo.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+        println!("{} {:<8} {:<14} {}{}", crate::fmt::clock_time(e.ts_ms), clip(&e.machine_name, 8), clip(&e.by, 14), e.text, if ctx.is_empty() { String::new() } else { format!("  [{}]", ctx.join(" ")) });
+    }
+    Ok(())
+}
+
+pub async fn notify_test(c: &Client) -> Result<()> {
+    let v: Value = c.post("/v1/notify/test", &serde_json::json!({})).await?;
+    if v["sent"].as_bool().unwrap_or(false) {
+        println!("Sent. Check your phone.");
+    } else {
+        println!("No phone channel is set up on this machine. Add to its config.toml:\n  [notify]\n  kind = \"ntfy\"            # or \"pushover\", \"webhook\"\n  url = \"https://ntfy.sh/<your topic>\"\nthen `wheelhouse restart`.");
+    }
+    Ok(())
+}
+
+pub async fn notify_pushover(c: &Client) -> Result<()> {
+    let mut input = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
+    let mut lines = input.lines().map(|l| l.trim()).filter(|l| !l.is_empty());
+    let (Some(token), Some(user)) = (lines.next(), lines.next()) else { anyhow::bail!("give the application token and the user key on standard input, one per line") };
+    let _: Value = c.post("/v1/notify/pushover", &serde_json::json!({"token": token, "user": user})).await?;
+    println!("Stored both keys in this machine's keystore.");
+    Ok(())
 }

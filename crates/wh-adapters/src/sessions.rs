@@ -17,6 +17,10 @@ pub trait SessionAdapter: Send + Sync {
     async fn list(&self) -> Result<Vec<Session>>;
     /// Type a line into a session and press Enter, as the human would.
     async fn send(&self, session: &str, text: &str) -> Result<()>;
+    /// Press one key in a session: "enter" or "escape".
+    async fn key(&self, _session: &str, _key: &str) -> Result<()> {
+        anyhow::bail!("this machine cannot type into sessions")
+    }
     /// Start a program in a new terminal in `cwd`. Returns the id of the
     /// terminal, which is also the prefix of the session id that appears in it.
     async fn start(&self, cwd: &Path, argv: &[String], label: &str) -> Result<String>;
@@ -87,6 +91,10 @@ impl SessionAdapter for FakeSessions {
         // The new agent shows up in the list, as it would in a real terminal.
         self.list.lock().unwrap().push(Session { id: format!("{block}#1"), agent: agent_type(&argv[0]).unwrap_or("agent").into(), state: "working".into(), cwd: cwd.display().to_string(), ..Default::default() });
         Ok(block)
+    }
+    async fn key(&self, session: &str, key: &str) -> Result<()> {
+        self.sent.lock().unwrap().push((session.to_string(), format!("<{key}>")));
+        Ok(())
     }
     async fn stop(&self, session: &str) -> Result<()> {
         self.stopped.lock().unwrap().push(session.to_string());
@@ -284,6 +292,12 @@ impl SessionAdapter for Rex {
         // Give the program a moment to take the paste before Enter.
         tokio::time::sleep(Duration::from_millis(400)).await;
         crate::run(&self.bin, &["--autostart=false", "send-key", "-b", block, "enter"], CALL).await?;
+        Ok(())
+    }
+
+    async fn key(&self, session: &str, key: &str) -> Result<()> {
+        let block = block_of(session);
+        crate::run(&self.bin, &["--autostart=false", "send-key", "-b", block, key], CALL).await?;
         Ok(())
     }
 

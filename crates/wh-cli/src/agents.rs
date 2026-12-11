@@ -87,7 +87,7 @@ fn skill_path() -> PathBuf {
 /// The moments at which Claude Code runs `wheelhouse hook`, so a working
 /// session sees messages addressed to it: after each tool call, when the
 /// human sends a prompt, and when it is about to stop.
-const HOOK_EVENTS: [&str; 3] = ["PostToolUse", "UserPromptSubmit", "Stop"];
+const HOOK_EVENTS: [&str; 4] = ["PostToolUse", "UserPromptSubmit", "Stop", "PermissionRequest"];
 
 /// Add our hook to a Claude Code settings document, or with `command` None
 /// take it out. Everything else in the document is left as it is.

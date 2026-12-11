@@ -28,6 +28,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/peer/v1/handoff/prepare", post(handoff_prepare))
         // A handoff carries a repository's missing history in one request.
         .route("/peer/v1/handoff/receive", post(handoff_receive).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
+        .route("/peer/v1/approve", post(approve))
         .route("/peer/v1/wip/{task}", post(wip_store).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(d)
@@ -95,6 +96,14 @@ async fn handoff_receive(State(d): State<Arc<Daemon>>, headers: HeaderMap, body:
 async fn wip_store(State(d): State<Arc<Daemon>>, axum::extract::Path(task): axum::extract::Path<String>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
     fellow(&d, &headers, &format!("/peer/v1/wip/{task}"), &body)?;
     d.wip_store(&task, &body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({})))
+}
+
+/// The human answered, on another machine, a permission request that belongs to a session here.
+async fn approve(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/approve", &body)?;
+    let ans: crate::approvals::Answer = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
+    d.approve_from_peer(&ans).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     Ok(Json(serde_json::json!({})))
 }
 

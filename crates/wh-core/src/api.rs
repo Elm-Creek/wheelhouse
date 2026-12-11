@@ -597,3 +597,57 @@ impl Alert {
         self.cleared_ms == 0
     }
 }
+
+// ---- audit and approvals ----
+
+/// One line of the timeline.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct AuditEntry {
+    pub id: String,
+    pub ts_ms: u64,
+    pub machine: String,
+    pub machine_name: String,
+    /// The event kind, such as "task.claimed" or "audit.command".
+    pub kind: String,
+    /// "session", "command", "file", "commit", "task", "handoff", "chat", "job", "alert", "approval", "fleet".
+    pub category: String,
+    /// "human", "daemon", or the session that did it.
+    pub by: String,
+    #[serde(default)]
+    pub session: String,
+    #[serde(default)]
+    pub task: String,
+    #[serde(default)]
+    pub repo: String,
+    pub text: String,
+}
+
+/// An agent stopped to ask permission for one action.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Approval {
+    pub id: String,
+    pub machine: String,
+    #[serde(default)]
+    pub machine_name: String,
+    pub session: String,
+    #[serde(default)]
+    pub agent: String,
+    #[serde(default)]
+    pub task: String,
+    #[serde(default)]
+    pub repo: String,
+    pub tool: String,
+    /// The exact command or file, with anything that looks like a secret masked.
+    pub action: String,
+    /// 1 routine inside the repository, 2 outside it or on the network, 3 irreversible or sensitive.
+    pub tier: u8,
+    /// Why it was put in that tier.
+    #[serde(default)]
+    pub why: String,
+    pub asked_ms: u64,
+    /// "", "allow", "deny", "allow_task", "rule" (allowed by a saved rule) or "local" (answered at the terminal).
+    #[serde(default)]
+    pub answer: String,
+    #[serde(default)]
+    pub answered_ms: u64,
+}

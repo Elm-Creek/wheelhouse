@@ -53,6 +53,9 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/chat/unread", get(chat_unread))
         .route("/v1/usage", get(usage))
         .route("/v1/alerts", get(alerts))
+        .route("/v1/audit", get(audit))
+        .route("/v1/approvals", get(approvals))
+        .route("/v1/approvals/{id}", post(approve))
         .route("/v1/alerts/ack", post(alert_ack))
         .route("/v1/notify/test", post(notify_test))
         .route("/v1/notify/pushover", post(notify_set))
@@ -365,7 +368,7 @@ async fn usage(State(d): State<Arc<Daemon>>) -> Res<wh_core::api::UsageView> {
 /// An agent's hook or status line passing on what the agent told it.
 async fn agent_report(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(input): Json<Value>) -> Res<Value> {
     let c = caller(&h);
-    user(d.agent_report(c.session.as_deref().unwrap_or(""), &input).map(|_| serde_json::json!({})))
+    user(d.agent_report(c.session.as_deref().unwrap_or(""), &c.agent, &input).map(|out| serde_json::json!({"output": out})))
 }
 
 #[derive(Deserialize, Default)]
@@ -401,4 +404,21 @@ async fn notify_test(State(d): State<Arc<Daemon>>, h: HeaderMap) -> Res<Value> {
 
 async fn notify_set(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<KeyBody>) -> Res<Value> {
     user(d.notify_set(&caller(&h), &b.token, &b.user).map(|_| serde_json::json!({})))
+}
+
+async fn audit(State(d): State<Arc<Daemon>>, Query(q): Query<crate::audit::Query>) -> Res<Vec<wh_core::api::AuditEntry>> {
+    user(d.audit(&q))
+}
+
+async fn approvals(State(d): State<Arc<Daemon>>, Query(q): Query<AlertQuery>) -> Res<Vec<wh_core::api::Approval>> {
+    user(d.approvals(q.all))
+}
+
+#[derive(Deserialize)]
+struct AnswerBody {
+    answer: String,
+}
+
+async fn approve(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(b): Json<AnswerBody>) -> Res<wh_core::api::Approval> {
+    user(d.approve(&caller(&h), &id, &b.answer).await)
 }

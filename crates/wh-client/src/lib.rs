@@ -36,9 +36,17 @@ impl Identity {
     /// terminal it runs in plus its process id, which is how the daemon names
     /// the same session. WHEELHOUSE_SESSION overrides the search.
     pub fn detect() -> Option<Self> {
-        if let Ok(s) = std::env::var("WHEELHOUSE_SESSION") {
-            return (!s.is_empty()).then(|| Self { session: s, agent: std::env::var("WHEELHOUSE_AGENT").unwrap_or_default() });
+        match std::env::var("WHEELHOUSE_SESSION") {
+            Ok(s) if !s.is_empty() => return Some(Self { session: s, agent: std::env::var("WHEELHOUSE_AGENT").unwrap_or_default() }),
+            // An empty value asks to act as the human. That is honoured only where no agent is
+            // found above this process: an agent cannot make itself the human by clearing a variable.
+            Ok(_) => return Self::from_ancestors(),
+            Err(_) => {}
         }
+        Self::from_ancestors()
+    }
+
+    fn from_ancestors() -> Option<Self> {
         let mut pid = std::process::id().to_string();
         for _ in 0..16 {
             let out = std::process::Command::new("/bin/ps").args(["-o", "ppid=,args=", "-p", &pid]).output().ok()?;

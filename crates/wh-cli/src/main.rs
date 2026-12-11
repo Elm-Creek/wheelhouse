@@ -125,6 +125,56 @@ enum Cmd {
     Hook,
     /// Run by Claude Code for its status line: reports limits to the daemon, then shows your own status line
     Statusline,
+    /// What needs your attention across the fleet
+    Alerts {
+        /// Also show alerts that ended in the last day
+        #[arg(long)]
+        all: bool,
+        #[command(subcommand)]
+        cmd: Option<AlertsCmd>,
+    },
+    /// Permission requests from agents that are waiting for you
+    Approvals {
+        /// Also show answered requests
+        #[arg(long)]
+        all: bool,
+    },
+    /// Allow what an agent asked permission for. Only you can do this
+    Approve {
+        id: String,
+        /// Also stop asking about routine work inside the repository for the rest of the task (tier 1 only)
+        #[arg(long)]
+        rest_of_task: bool,
+    },
+    /// Refuse what an agent asked permission for
+    Deny { id: String },
+    /// What happened across the fleet, in order: sessions, commands, files, commits, tasks, handoffs, chat, alerts
+    Timeline {
+        #[arg(long)]
+        machine: Option<String>,
+        /// A session's short name
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        repo: Option<String>,
+        /// session, command, file, commit, task, handoff, chat, job, alert, approval or fleet
+        #[arg(long)]
+        category: Option<String>,
+        /// Only the last N hours
+        #[arg(long)]
+        hours: Option<f64>,
+        #[arg(long, default_value_t = 60)]
+        limit: usize,
+        /// Words to look for
+        search: Option<String>,
+    },
+    /// The phone channel for alerts
+    Notify {
+        #[command(subcommand)]
+        cmd: NotifyCmd,
+    },
     /// Tokens used, estimated cost, and how much of each account's limit is left
     Usage {
         /// How many days to total
@@ -144,6 +194,20 @@ enum Cmd {
     Uninstall,
     /// Restart the daemon.
     Restart,
+}
+
+#[derive(Subcommand)]
+enum AlertsCmd {
+    /// Mark an alert as seen: its key, or "all"
+    Ack { key: String },
+}
+
+#[derive(Subcommand)]
+enum NotifyCmd {
+    /// Send a test message to the phone channel in this machine's config
+    Test,
+    /// Store Pushover's application token and user key, read from standard input, one per line
+    Pushover,
 }
 
 #[derive(Subcommand)]
@@ -190,6 +254,9 @@ enum TaskCmd {
         /// A GitHub, Linear, Jira, GitLab or Sentry URL, or any link.
         #[arg(long)]
         url: Option<String>,
+        /// If the machine working on it goes offline, let another machine pick it up without asking.
+        #[arg(long)]
+        auto_reassign: bool,
     },
     Claim { id: String },
     Release { id: String },
@@ -217,6 +284,9 @@ enum TaskCmd {
         priority: Option<u8>,
         #[arg(long)]
         parent: Option<String>,
+        /// Whether another machine may pick it up if its machine goes offline: true or false.
+        #[arg(long)]
+        auto_reassign: Option<bool>,
     },
     /// Delete a task. Only the human can.
     Delete { id: String },
@@ -614,6 +684,14 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Hook => chat::hook(&c).await,
         Cmd::Statusline => ops::statusline(&c).await,
         Cmd::Usage { days } => ops::usage(&c, days, json).await?,
+        Cmd::Alerts { cmd: Some(AlertsCmd::Ack { key }), .. } => ops::alert_ack(&c, &key).await?,
+        Cmd::Alerts { all, cmd: None } => ops::alerts(&c, all, json).await?,
+        Cmd::Approvals { all } => ops::approvals(&c, all, json).await?,
+        Cmd::Approve { id, rest_of_task } => ops::approve(&c, &id, if rest_of_task { "allow_task" } else { "allow" }).await?,
+        Cmd::Deny { id } => ops::approve(&c, &id, "deny").await?,
+        Cmd::Timeline { machine, session, task, repo, category, hours, limit, search } => ops::timeline(&c, ops::TimelineArgs { machine, session, task, repo, category, search, hours, limit }, json).await?,
+        Cmd::Notify { cmd: NotifyCmd::Test } => ops::notify_test(&c).await?,
+        Cmd::Notify { cmd: NotifyCmd::Pushover } => ops::notify_pushover(&c).await?,
         Cmd::Mcp => mcp::serve(c).await?,
         Cmd::Agents { cmd: AgentsCmd::Install } => agents::install()?,
         Cmd::Agents { cmd: AgentsCmd::Uninstall } => agents::uninstall()?,
@@ -648,14 +726,14 @@ async fn task(c: &Client, cmd: TaskCmd, json: bool) -> Result<()> {
             }
         }
         TaskCmd::Get { id } => show(c.get(&format!("/v1/tasks/{}", tasks::enc(&id))).await?, names, true)?,
-        TaskCmd::Create { title, description, repo, priority, tags, parent, backlog, url } => {
+        TaskCmd::Create { title, description, repo, priority, tags, parent, backlog, url, auto_reassign } => {
             if title.is_none() && url.is_none() {
                 bail!("give a title, or --url to create the task from a ticket");
             }
             let body = json!({
                 "title": title.unwrap_or_default(), "description": description, "repo": repo.unwrap_or_else(tasks::current_repo),
                 "priority": priority, "tags": if tags.is_empty() { None } else { Some(tags) }, "parent": parent,
-                "status": if backlog { Some("backlog") } else { None }, "url": url,
+                "status": if backlog { Some("backlog") } else { None }, "url": url, "auto_reassign": if auto_reassign { Some(true) } else { None },
             });
             show(c.post("/v1/tasks", &body).await?, names, false)?
         }
@@ -663,8 +741,8 @@ async fn task(c: &Client, cmd: TaskCmd, json: bool) -> Result<()> {
         TaskCmd::Release { id } => show(tasks::act(c, &id, "release", json!({})).await?, names, false)?,
         TaskCmd::Complete { id, summary, failed } => show(tasks::act(c, &id, "complete", json!({"summary": summary, "failed": failed})).await?, names, false)?,
         TaskCmd::Comment { id, body } => show(tasks::act(c, &id, "comment", json!({"body": body})).await?, names, false)?,
-        TaskCmd::Update { id, status, title, description, repo, priority, parent } => {
-            show(tasks::act(c, &id, "update", json!({"status": status, "title": title, "description": description, "repo": repo, "priority": priority, "parent": parent})).await?, names, false)?
+        TaskCmd::Update { id, status, title, description, repo, priority, parent, auto_reassign } => {
+            show(tasks::act(c, &id, "update", json!({"status": status, "title": title, "description": description, "repo": repo, "priority": priority, "parent": parent, "auto_reassign": auto_reassign})).await?, names, false)?
         }
         TaskCmd::Delete { id } => {
             let _: serde_json::Value = c.delete(&format!("/v1/tasks/{}", tasks::enc(&id))).await?;
