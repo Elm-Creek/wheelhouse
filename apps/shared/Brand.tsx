@@ -1,11 +1,10 @@
 // The Wheelhouse mark: a W on a rounded tile with a light above it.
-// Sea blue tile for Control, navy and brass for Tasks. Colours are the brand's own; do not restyle.
+// Colours are the brand's own; do not restyle.
 const TILES = {
   control: { tile: "#2A6F97", w: "#F5F1E8", light: "#C8963E" },
-  tasks: { tile: "#0F1C2E", w: "#C8963E", light: "#F5F1E8" },
 };
 
-export function AppIcon({ app }: { app: "control" | "tasks" }) {
+export function AppIcon({ app }: { app: "control" }) {
   const c = TILES[app];
   return (
     <svg className={`mark mark-${app}`} viewBox="0 0 120 120" aria-hidden="true">

@@ -13,6 +13,22 @@ async fn daemon(method: String, path: String, body: Option<serde_json::Value>) -
     wh_desktop::daemon(method, path, body).await
 }
 
+/// The task board in a window of its own; a second request brings it forward.
+#[tauri::command]
+async fn open_tasks_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("tasks") {
+        let _ = w.show();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    tauri::WebviewWindowBuilder::new(&app, "tasks", tauri::WebviewUrl::App("index.html#tasks-window".into()))
+        .title("Wheelhouse Tasks")
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(720.0, 480.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// One line for the tray: machines up and sessions waiting on the human.
 fn summary(view: &FleetView) -> String {
     if view.machines.is_empty() {
@@ -67,7 +83,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![daemon])
+        .invoke_handler(tauri::generate_handler![daemon, open_tasks_window])
         .run(tauri::generate_context!())
         .expect("error while running Wheelhouse Control");
 }

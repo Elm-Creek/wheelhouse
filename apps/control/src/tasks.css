@@ -1,5 +1,16 @@
-.tasks-app {
+/* The task board. Everything here is scoped to the Tasks tab. */
+.app:has(.tasks-tab) {
   max-width: none;
+}
+
+.tasks-tab {
+.tasks-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
 }
 
 .filters {
@@ -260,4 +271,5 @@ form.inline input {
   list-style: none;
   margin: 0;
   padding: 0;
+}
 }

@@ -4,6 +4,7 @@ import { get, message, post } from "../../shared/api";
 import { ago, bytes, pct } from "../../shared/format";
 import { Chat } from "./Chat";
 import { Jobs } from "./Jobs";
+import { Tasks } from "./Tasks";
 import { Alerts, Timeline, Usage, count, total } from "./Ops";
 import { Drift, Keys, Previews } from "./Config";
 import type { Alert, Approval } from "../../shared/types";
@@ -26,8 +27,16 @@ const SESSION_STATE: Record<SessionState, { glyph: string; label: string }> = {
 
 const STATE_ORDER: SessionState[] = ["working", "waiting", "done", "failed", "idle"];
 
-const TABS = ["fleet", "chat", "jobs", "usage", "alerts", "timeline", "drift", "keys", "previews"] as const;
-type Tab = (typeof TABS)[number];
+// Tabs in three groups: the work itself, the machines doing it, and how they are set up.
+const GROUPS = [
+  { name: "Work", tabs: [["tasks", "Tasks"], ["chat", "Chat"], ["jobs", "Queue and schedules"]] },
+  { name: "Fleet", tabs: [["fleet", "Machines"], ["usage", "Tokens and quota"], ["alerts", "Alerts"], ["timeline", "Timeline"]] },
+  { name: "Setup", tabs: [["drift", "Drift"], ["keys", "Keys"], ["previews", "Preview links"]] },
+] as const;
+type Tab = (typeof GROUPS)[number]["tabs"][number][0];
+const TABS: readonly string[] = GROUPS.flatMap((g) => g.tabs.map((t) => t[0]));
+// A window opened only for the task board.
+const SOLO_TASKS = location.hash === "#tasks-window";
 
 function Meter({ label, value, detail }: { label: string; value: number; detail: string }) {
   const v = Math.max(0, Math.min(100, value));
@@ -234,7 +243,12 @@ export function App() {
     }
   };
 
-  const [tab, setTab] = useState<Tab>(() => (TABS.includes(location.hash.slice(1) as Tab) ? (location.hash.slice(1) as Tab) : "fleet"));
+  const [tab, setTabState] = useState<Tab>(() => (SOLO_TASKS ? "tasks" : (TABS.includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : "tasks")));
+  // The address remembers the tab, so a reload comes back to it.
+  const setTab = (t: Tab) => {
+    history.replaceState(null, "", `#${t}`);
+    setTabState(t);
+  };
   const [attention, setAttention] = useState(0);
   const [unread, setUnread] = useState(0);
 
@@ -321,39 +335,25 @@ export function App() {
         </section>
       )}
 
-      {machines.length > 0 && (
-        <div className="tabs" role="tablist">
-          <button role="tab" aria-selected={tab === "fleet"} onClick={() => setTab("fleet")}>
-            Fleet
-          </button>
-          <button role="tab" aria-selected={tab === "chat"} onClick={() => setTab("chat")}>
-            Chat
-            {unread > 0 && <span className="badge">{unread} new</span>}
-          </button>
-          <button role="tab" aria-selected={tab === "jobs"} onClick={() => setTab("jobs")}>
-            Queue and schedules
-          </button>
-          <button role="tab" aria-selected={tab === "usage"} onClick={() => setTab("usage")}>
-            Tokens and quota
-          </button>
-          <button role="tab" aria-selected={tab === "alerts"} onClick={() => setTab("alerts")}>
-            Alerts
-            {attention > 0 && <span className="badge">{attention}</span>}
-          </button>
-          <button role="tab" aria-selected={tab === "timeline"} onClick={() => setTab("timeline")}>
-            Timeline
-          </button>
-          <button role="tab" aria-selected={tab === "drift"} onClick={() => setTab("drift")}>
-            Drift
-          </button>
-          <button role="tab" aria-selected={tab === "keys"} onClick={() => setTab("keys")}>
-            Keys
-          </button>
-          <button role="tab" aria-selected={tab === "previews"} onClick={() => setTab("previews")}>
-            Preview links
-          </button>
-        </div>
+      {machines.length > 0 && !SOLO_TASKS && (
+        <nav className="tabs" aria-label="Sections">
+          {GROUPS.map((g) => (
+            <div className="tab-group" role="tablist" aria-label={g.name} key={g.name}>
+              <span className="tab-group-name" aria-hidden="true">
+                {g.name}
+              </span>
+              {g.tabs.map(([id, label]) => (
+                <button role="tab" key={id} aria-selected={tab === id} onClick={() => setTab(id)}>
+                  {label}
+                  {id === "chat" && unread > 0 && <span className="badge">{unread} new</span>}
+                  {id === "alerts" && attention > 0 && <span className="badge">{attention}</span>}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
       )}
+      {machines.length > 0 && tab === "tasks" && <Tasks fleet={fleet} solo={SOLO_TASKS} />}
       {machines.length > 0 && tab === "drift" && <Drift />}
       {machines.length > 0 && tab === "keys" && <Keys />}
       {machines.length > 0 && tab === "previews" && <Previews />}

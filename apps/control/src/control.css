@@ -24,8 +24,23 @@ td.send button {
 /* ---- tabs ---- */
 .tabs {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 4px 28px;
   border-bottom: 1px solid var(--navy-line);
+}
+
+.tab-group {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+}
+
+.tab-group-name {
+  color: var(--fog);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-right: 6px;
 }
 
 .tabs button {
@@ -34,7 +49,7 @@ td.send button {
   border-radius: 0;
   background: transparent;
   color: var(--fog);
-  padding: 8px 14px;
+  padding: 8px 10px;
 }
 
 .tabs button[aria-selected="true"] {

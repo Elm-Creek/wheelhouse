@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AppIcon, Wordmark } from "../../shared/Brand";
 import { daemon, get, message, post } from "../../shared/api";
 import { ago } from "../../shared/format";
 import type { Fleet, Task, TaskStatus } from "../../shared/types";
@@ -333,9 +332,18 @@ function Detail({ id, names, now, onClose, onChanged }: { id: string; names: Nam
   );
 }
 
-export function App() {
+// The board in a window of its own, so it can stay in view beside the rest.
+async function openTasksWindow() {
+  if ("__TAURI_INTERNALS__" in window) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_tasks_window").catch(() => {});
+  } else {
+    window.open(`${location.pathname}#tasks-window`, "wheelhouse-tasks", "width=1280,height=820");
+  }
+}
+
+export function Tasks({ fleet, solo }: { fleet: Fleet | null; solo?: boolean }) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
-  const [fleet, setFleet] = useState<Fleet | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -343,8 +351,8 @@ export function App() {
 
   const load = useCallback(
     () =>
-      Promise.all([get<Task[]>("/v1/tasks?all=true"), get<Fleet>("/v1/fleet")])
-        .then(([t, f]) => (setTasks(t), setFleet(f), setError(null)))
+      get<Task[]>("/v1/tasks?all=true")
+        .then((t) => (setTasks(t), setError(null)))
         .catch((e) => setError(message(e))),
     [],
   );
@@ -366,15 +374,9 @@ export function App() {
   const week = 7 * 86_400_000;
 
   return (
-    <div className="app tasks-app">
-      <header className="top">
-        <div className="brand">
-          <AppIcon app="tasks" />
-          <div>
-            <Wordmark product="Tasks" />
-            <p>{fleet?.fleet_name ? `${fleet.fleet_name} · ${shown.filter((t) => t.status !== "done" && t.status !== "failed").length} open` : "Task board"}</p>
-          </div>
-        </div>
+    <section className="tasks-tab" aria-label="Tasks">
+      <div className="tasks-bar">
+        <p className="muted">{shown.filter((t) => t.status !== "done" && t.status !== "failed").length} open</p>
         <div className="filters">
           <input aria-label="Search tasks" placeholder="Search" value={filter.text} onChange={(e) => setFilter({ ...filter, text: e.target.value })} />
           <select aria-label="Repository" value={filter.repo} onChange={(e) => setFilter({ ...filter, repo: e.target.value })}>
@@ -391,15 +393,20 @@ export function App() {
               </option>
             ))}
           </select>
+          {!solo && (
+            <button className="quiet" onClick={openTasksWindow}>
+              Open in its own window
+            </button>
+          )}
           <button className="primary" onClick={() => setCreating(true)}>
             New task
           </button>
         </div>
-      </header>
+      </div>
 
       {error && (
         <p className="banner" role="alert">
-          <span aria-hidden="true">✕</span> Can't reach the Wheelhouse daemon: {error}
+          <span aria-hidden="true">✕</span> Can't load tasks: {error}
         </p>
       )}
       {creating && (
@@ -439,6 +446,6 @@ export function App() {
         </section>
         {open && <Detail key={open} id={open} names={names} now={now} onClose={() => setOpen(null)} onChanged={load} />}
       </div>
-    </div>
+    </section>
   );
 }

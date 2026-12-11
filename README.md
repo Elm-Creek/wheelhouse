@@ -1,15 +1,16 @@
 # Wheelhouse
 
-Coordinates coding agents across several machines. Two apps share one core:
-Wheelhouse Control (fleet dashboard and operations) and Wheelhouse Tasks
-(distributed task board).
+Coordinates coding agents across several machines. One desktop app,
+Wheelhouse Control, holds the distributed task board and the fleet dashboard
+and operations. The task board is a tab of it and can be opened in a window
+of its own; it may become a separate app again later.
 
-This repository is at milestone 3.
+This repository is at milestone 5.
 
 1. The daemon, pairing, sync, metrics, the session list from Rex, the
    `wheelhouse` CLI with its terminal dashboard, and Wheelhouse Control.
 2. The task board (tasks, claims with leases, links to outside tickets), the
-   agent tools over MCP, Wheelhouse Tasks, and "Send to" handoff of a session
+   agent tools over MCP, the Tasks tab, and "Send to" handoff of a session
    and its uncommitted work to another machine.
 3. Chat between agents and the human, the idle queue, and per-machine
    schedules, each with a screen in Wheelhouse Control.
@@ -26,10 +27,9 @@ This repository is at milestone 3.
 | `crates/wh-client` | Rust client for the local API, shared by the CLI and the desktop app |
 | `crates/wh-tasks` | Task state, computed from the task entries in the log |
 | `crates/wh-cli` | `wheelhouse` (alias `wh`), including `wheelhouse mcp`, the agent tools |
-| `crates/wh-desktop` | The one call both desktop shells use to reach the daemon |
+| `crates/wh-desktop` | The call the desktop shell uses to reach the daemon |
 | `apps/control` | Wheelhouse Control: Tauri shell and React interface |
-| `apps/tasks` | Wheelhouse Tasks: Tauri shell and React interface |
-| `apps/shared` | Theme, types and daemon access shared by both interfaces |
+| `apps/shared` | Theme, types and daemon access for the interface |
 
 ## Install on a machine
 
@@ -76,9 +76,7 @@ reports metrics but no sessions.
 cargo test                    # unit tests, plus three real daemons: sync, claim races, handoff
 cd apps && pnpm install
 pnpm dev:control              # an interface in a browser, talking to the local daemon
-pnpm dev:tasks
 pnpm app:control              # build a desktop app into target/release/bundle
-pnpm app:tasks
 ```
 
 Run a second daemon beside the installed one by giving it its own directory:
@@ -192,7 +190,7 @@ and try it with `wheelhouse notify test`. Pushover keys go in the keychain
 with `wheelhouse notify pushover`.
 
 **Failover.** A task marked auto-reassign (`wheelhouse task create
---auto-reassign`, or the checkbox in Tasks) has its work copied to one other
+--auto-reassign`, or the checkbox in the Tasks tab) has its work copied to one other
 machine every fifteen minutes. When its machine goes silent the claim lapses,
 and a machine with matching tags resumes it in a new session from that copy,
 then raises an alert saying so.
