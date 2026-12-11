@@ -120,6 +120,14 @@ pub(crate) async fn sessions(d: Arc<Daemon>) {
                 s.last_activity_ms = prev.get(&s.id).map(|p| p.last_activity_ms).filter(|t| *t > 0).unwrap_or(s.started_ms);
             }
         }
+        {
+            let usage = d.usage.lock().unwrap();
+            for s in &mut list {
+                if let Some((t, model)) = usage.live.get(&s.id) {
+                    (s.tokens, s.model) = (*t, model.clone());
+                }
+            }
+        }
         *d.sessions_now.lock().unwrap() = list.clone();
         let now: BTreeMap<String, Session> = list.iter().map(|s| (s.id.clone(), s.clone())).collect();
         let step = async {

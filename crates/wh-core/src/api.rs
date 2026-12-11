@@ -79,6 +79,11 @@ pub struct Session {
     pub started_ms: u64,
     #[serde(default)]
     pub last_activity_ms: u64,
+    /// Tokens used so far, from the agent's own record.
+    #[serde(default)]
+    pub tokens: Tokens,
+    #[serde(default)]
+    pub model: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -397,4 +402,150 @@ pub struct Job {
     /// Schedule: the last due time passed without a run.
     #[serde(default)]
     pub missed: bool,
+}
+
+// ---- usage and quota ----
+
+/// Token counts as the agents' own records give them.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Tokens {
+    pub input: u64,
+    pub output: u64,
+    #[serde(default)]
+    pub cache_write: u64,
+    #[serde(default)]
+    pub cache_read: u64,
+}
+
+impl Tokens {
+    pub fn total(&self) -> u64 {
+        self.input + self.output + self.cache_write + self.cache_read
+    }
+    pub fn add(&mut self, o: &Tokens) {
+        self.input += o.input;
+        self.output += o.output;
+        self.cache_write += o.cache_write;
+        self.cache_read += o.cache_read;
+    }
+    pub fn is_zero(&self) -> bool {
+        self.total() == 0
+    }
+}
+
+/// One machine's usage on one day, for one repository, agent and model.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct UsageDay {
+    /// Local date on the machine that did the work, "2026-12-10".
+    pub day: String,
+    #[serde(default)]
+    pub repo: String,
+    pub agent: String,
+    #[serde(default)]
+    pub model: String,
+    pub tokens: Tokens,
+    /// What this would cost at API list prices. None when the model's price is not known.
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub machine: String,
+    #[serde(default)]
+    pub machine_name: String,
+}
+
+/// Usage of one agent session, from its own record.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SessionUsage {
+    /// The Wheelhouse session (terminal) id, when the session ran in one we know.
+    #[serde(default)]
+    pub id: String,
+    /// The agent's own id for the session.
+    #[serde(default)]
+    pub agent_session: String,
+    pub agent: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub task: String,
+    pub tokens: Tokens,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub machine: String,
+    #[serde(default)]
+    pub machine_name: String,
+    #[serde(default)]
+    pub last_ms: u64,
+}
+
+/// One limit window of a subscription account.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct QuotaWindow {
+    /// "5 hours", "7 days", or "spend".
+    pub name: String,
+    pub used_pct: f32,
+    /// When the window resets, 0 if not known.
+    #[serde(default)]
+    pub resets_ms: u64,
+}
+
+/// What one machine knows about one agent account's limits.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Quota {
+    /// "claude-code" or "codex".
+    pub agent: String,
+    #[serde(default)]
+    pub plan: String,
+    #[serde(default)]
+    pub windows: Vec<QuotaWindow>,
+    /// "reported" by the provider, or an "estimate" from observed usage.
+    pub source: String,
+    /// For an estimate: tokens seen in the last five hours and seven days.
+    #[serde(default)]
+    pub recent_5h: u64,
+    #[serde(default)]
+    pub recent_7d: u64,
+    /// "ok", "expired", or "" when not checked.
+    #[serde(default)]
+    pub login: String,
+    /// The provider said the account is rate limited right now.
+    #[serde(default)]
+    pub limited: bool,
+    pub ts_ms: u64,
+    #[serde(default)]
+    pub machine: String,
+    #[serde(default)]
+    pub machine_name: String,
+}
+
+impl Quota {
+    /// The fullest window, 0 to 100. None when nothing is reported.
+    pub fn used(&self) -> Option<f32> {
+        self.windows.iter().map(|w| w.used_pct).fold(None, |a, b| Some(a.map_or(b, |a: f32| a.max(b))))
+    }
+    pub fn exhausted(&self) -> bool {
+        self.limited || self.used().is_some_and(|u| u >= 100.0)
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct TaskUsage {
+    pub task: String,
+    #[serde(default)]
+    pub title: String,
+    pub tokens: Tokens,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    pub sessions: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct UsageView {
+    pub days: Vec<UsageDay>,
+    /// Sessions seen in the last 30 days, newest first.
+    pub sessions: Vec<SessionUsage>,
+    pub tasks: Vec<TaskUsage>,
+    pub quota: Vec<Quota>,
+    pub now_ms: u64,
 }

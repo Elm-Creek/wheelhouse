@@ -47,7 +47,14 @@ async fn node(name: &str) -> Node {
         job_check: Duration::from_millis(300),
         idle_for: Duration::from_millis(1200),
         job_grace: Duration::from_millis(1500),
+        usage: Duration::from_millis(300),
+        alert_check: Duration::from_millis(300),
+        wip_push: Duration::from_millis(600),
     };
+    cfg.claude_dir = home.join("claude");
+    cfg.codex_dir = home.join("codex");
+    cfg.codex_poll = false;
+    cfg.desktop_notify = false;
     cfg.idle_cpu = 101.0;
     cfg.repos_dir = home.join("repos");
     cfg.agents = Some(vec!["claude-code".into()]);
@@ -565,4 +572,83 @@ async fn a_schedule_runs_on_its_machine_and_a_missed_run_can_be_moved() {
     until("alfred to run it", Duration::from_secs(8), || alfred.sessions.started.lock().unwrap().len() == 1).await;
     until("the flag to clear", Duration::from_secs(5), || { let j = batman.d().jobs().unwrap()[0].clone(); j.runs[0].machine_name == "alfred" && j.runs[0].machine != robin_id }).await;
     stop(vec![batman, alfred]).await;
+}
+
+fn transcript(n: &Node, name: &str, cwd: &str, replies: &[(u64, u64)]) -> std::path::PathBuf {
+    let dir = n.home.join("claude/proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut text = format!("{{\"type\":\"user\",\"cwd\":\"{cwd}\",\"message\":{{\"content\":\"hi\"}}}}\n");
+    for (i, (input, output)) in replies.iter().enumerate() {
+        // Each reply is written twice, as a streaming agent does; only the last copy counts.
+        for out in [1, *output] {
+            text.push_str(&format!("{{\"type\":\"assistant\",\"timestamp\":\"{now}\",\"message\":{{\"id\":\"m{i}\",\"model\":\"claude-sonnet-5-5\",\"usage\":{{\"input_tokens\":{input},\"output_tokens\":{out},\"cache_read_input_tokens\":1000}}}}}}\n"));
+        }
+    }
+    let path = dir.join(format!("{name}.jsonl"));
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn token_totals_match_the_agents_record_and_limits_steer_work() {
+    let (batman, alfred, robin) = fleet().await;
+    let cwd = "/tmp/wh-usage-repo";
+    alfred.sessions.list.lock().unwrap().push(Session { id: "block:a1#7".into(), agent: "claude-code".into(), state: "working".into(), cwd: cwd.into(), ..Default::default() });
+    let me = agent_on(&alfred, "block:a1#7", cwd);
+    let task = alfred.d().task_create(&Caller::human(), new_task("count me")).await.unwrap();
+    alfred.d().task_claim(&me, &task.id).await.unwrap();
+    let path = transcript(&alfred, "s1", cwd, &[(100, 20), (300, 50)]);
+    // The agent's hook says which record is its own.
+    alfred.d().agent_report("block:a1#7", &serde_json::json!({"transcript_path": path, "session_id": "s1"})).unwrap();
+
+    // Exactly what the record holds: 400 in, 70 out, 2000 read from cache.
+    let want = wh_core::api::Tokens { input: 400, output: 70, cache_write: 0, cache_read: 2000 };
+    until("batman to show the session's tokens", Duration::from_secs(10), || batman.d().fleet_view().unwrap().sessions.iter().any(|s| s.session.id == "block:a1#7" && s.session.tokens == want)).await;
+    let v = robin.d().usage_view().unwrap();
+    let day: Vec<_> = v.days.iter().filter(|d| d.machine_name == "alfred").collect();
+    assert_eq!(day.len(), 1);
+    assert_eq!((day[0].tokens, day[0].agent.as_str(), day[0].model.as_str()), (want, "claude-code", "claude-sonnet-5-5"));
+    let cost = day[0].cost_usd.unwrap();
+    assert!((cost - (400.0 * 2.0 + 70.0 * 10.0 + 2000.0 * 0.1) / 1e6).abs() < 1e-9, "cost at list price, got {cost}");
+
+    // More use is picked up, and the task gets the session's total.
+    transcript(&alfred, "s1", cwd, &[(100, 20), (300, 50), (1000, 500)]);
+    until("the task's total to follow", Duration::from_secs(15), || batman.d().usage_view().unwrap().tasks.iter().any(|t| t.task == task.id && t.tokens.input == 1400 && t.tokens.output == 570)).await;
+
+    // Limits: alfred's account is reported nearly used up, robin's has room. Estimates are labelled.
+    let soon = (wh_core::now_ms() / 1000) + 3600;
+    alfred.d().agent_report("block:a1#7", &serde_json::json!({"rate_limits": {"five_hour": {"used_percentage": 100.0, "resets_at": soon}}})).unwrap();
+    robin.d().agent_report("", &serde_json::json!({"rate_limits": {"five_hour": {"used_percentage": 10.0, "resets_at": soon}}})).unwrap();
+    until("everyone to see both limits", Duration::from_secs(10), || {
+        let q = batman.d().usage_view().unwrap().quota;
+        q.iter().any(|q| q.machine_name == "alfred" && q.exhausted()) && q.iter().any(|q| q.machine_name == "robin" && q.used() == Some(10.0)) && q.iter().any(|q| q.machine_name == "batman" && q.source == "estimate")
+    })
+    .await;
+
+    // "Send to best" goes to the machine with room, and a full one is refused by name.
+    let repo = repo_in(&alfred, "wh-usage-repo");
+    repo_in(&robin, "wh-usage-repo");
+    repo_in(&batman, "wh-usage-repo");
+    alfred.sessions.list.lock().unwrap()[0].cwd = repo.to_string_lossy().into_owned();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let full = robin.d().send(wh_daemon::SendRequest { session: Some("block:a1#7".into()), to: "alfred".into(), ..Default::default() }).await;
+    assert!(full.is_err());
+    batman.sessions.list.lock().unwrap().push(Session { id: "block:b1#1".into(), agent: "claude-code".into(), state: "working".into(), cwd: batman.home.join("repos/wh-usage-repo").to_string_lossy().into_owned(), ..Default::default() });
+    until("batman's session to be seen", Duration::from_secs(5), || batman.d().fleet_view().unwrap().sessions.iter().any(|s| s.session.id == "block:b1#1")).await;
+    let err = batman.d().send(wh_daemon::SendRequest { session: Some("block:b1#1".into()), to: "alfred".into(), note: Some("n".into()), ..Default::default() }).await.unwrap_err().to_string();
+    assert!(err.contains("at its limit"), "{err}");
+    let id = batman.d().send(wh_daemon::SendRequest { session: Some("block:b1#1".into()), to: "best".into(), note: Some("n".into()), ..Default::default() }).await.unwrap();
+    until("the handoff to land on robin", Duration::from_secs(20), || batman.d().handoff(&id).is_ok_and(|h| h.state != "running")).await;
+    let h = batman.d().handoff(&id).unwrap();
+    assert_eq!((h.state.as_str(), h.to.as_str()), ("done", "robin"), "{h:?}");
+
+    // The idle queue: alfred is idle but full, so only robin or batman may take the job.
+    set_state(&alfred, "block:a1#7", "done");
+    set_state(&batman, "block:b1#1", "done");
+    let job = batman.d().job_add(&Caller::human(), wh_daemon::jobs::NewJob { repo: "wh-usage-repo".into(), ..idle_job(1000) }).unwrap();
+    until("the job to start somewhere", Duration::from_secs(20), || batman.d().jobs().unwrap().iter().any(|j| j.id == job.id && !j.runs.is_empty())).await;
+    let run = &batman.d().jobs().unwrap().into_iter().find(|j| j.id == job.id).unwrap().runs[0];
+    assert_ne!(run.machine, alfred.d().id, "a machine at its limit must not take idle work");
+    stop(vec![batman, alfred, robin]).await;
 }

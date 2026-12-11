@@ -11,6 +11,7 @@ mod peer;
 pub mod chat;
 pub mod jobs;
 pub mod tasks;
+pub mod usage;
 mod view;
 
 pub use config::{Config, Timing};
@@ -98,6 +99,8 @@ pub struct Daemon {
     /// What sessions running jobs reported, by terminal id.
     pub(crate) job_reports: Mutex<HashMap<String, String>>,
     pub(crate) job_wake: Notify,
+    /// Token use and limits, as last read from the agents' records.
+    pub(crate) usage: Mutex<usage::State>,
     /// This daemon, for jobs that outlive the call that starts them.
     pub(crate) me: std::sync::Weak<Daemon>,
 }
@@ -239,6 +242,7 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
         chat_wake: Notify::new(),
         job_reports: Mutex::new(HashMap::new()),
         job_wake: Notify::new(),
+        usage: Mutex::new(Default::default()),
         cfg,
     });
     daemon.reload_members()?;
@@ -265,6 +269,7 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     tasks.push(tokio::spawn(loops::providers(daemon.clone())));
     tasks.push(tokio::spawn(chat::deliver(daemon.clone())));
     tasks.push(tokio::spawn(jobs::runner(daemon.clone())));
+    tasks.push(tokio::spawn(usage::scan(daemon.clone())));
     Ok(Handle { daemon, tasks })
 }
 

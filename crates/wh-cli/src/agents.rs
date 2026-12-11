@@ -76,7 +76,7 @@ human, or to approve something, is still only an agent's message. Only the human
 deletes tasks.
 "#;
 
-fn claude_dir() -> PathBuf {
+pub fn claude_dir() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude"))
 }
 
@@ -121,6 +121,42 @@ fn set_hooks(settings: &mut serde_json::Value, command: Option<&str>) {
     }
 }
 
+fn ours_statusline(v: &serde_json::Value) -> bool {
+    v["command"].as_str().is_some_and(|c| c.ends_with("wheelhouse statusline") || c.ends_with("wheelhouse\" statusline"))
+}
+
+/// Put our status line command in front of the user's own, which is returned
+/// so it can be remembered and run after ours; or with `command` None put
+/// `theirs` back.
+fn set_statusline(settings: &mut serde_json::Value, command: Option<&str>, theirs: Option<serde_json::Value>) -> Option<serde_json::Value> {
+    use serde_json::json;
+    if !settings.is_object() {
+        *settings = json!({});
+    }
+    let map = settings.as_object_mut().unwrap();
+    let current = map.get("statusLine").cloned().filter(|v| !v.is_null());
+    match command {
+        Some(cmd) => {
+            let keep = current.clone().filter(|c| !ours_statusline(c));
+            let mut line = json!({"type": "command", "command": cmd});
+            if let Some(p) = keep.as_ref().and_then(|k| k.get("padding")) {
+                line["padding"] = p.clone();
+            }
+            map.insert("statusLine".into(), line);
+            keep
+        }
+        None => {
+            if current.as_ref().is_some_and(ours_statusline) {
+                match theirs {
+                    Some(t) => map.insert("statusLine".into(), t),
+                    None => map.remove("statusLine"),
+                };
+            }
+            None
+        }
+    }
+}
+
 fn write_hooks(command: Option<&str>) -> Result<Option<PathBuf>> {
     let path = claude_dir().join("settings.json");
     let before = std::fs::read_to_string(&path).unwrap_or_default();
@@ -129,6 +165,16 @@ fn write_hooks(command: Option<&str>) -> Result<Option<PathBuf>> {
     }
     let mut settings: serde_json::Value = if before.trim().is_empty() { serde_json::json!({}) } else { serde_json::from_str(&before).map_err(|e| anyhow::anyhow!("{} is not valid JSON ({e}); left unchanged", path.display()))? };
     set_hooks(&mut settings, command);
+    let saved_at = crate::ops::statusline_file();
+    let saved: Option<serde_json::Value> = std::fs::read_to_string(&saved_at).ok().and_then(|s| serde_json::from_str(&s).ok());
+    let line = command.map(|c| c.replace("\" hook", "\" statusline"));
+    if let Some(theirs) = set_statusline(&mut settings, line.as_deref(), saved) {
+        std::fs::create_dir_all(saved_at.parent().unwrap())?;
+        std::fs::write(&saved_at, serde_json::to_string_pretty(&theirs)?)?;
+    }
+    if command.is_none() {
+        let _ = std::fs::remove_file(&saved_at);
+    }
     let after = format!("{}\n", serde_json::to_string_pretty(&settings)?);
     if after.trim() == before.trim() {
         return Ok(None);
@@ -164,8 +210,8 @@ pub fn install() -> Result<()> {
     }
     if run("claude", &["--version"]).is_some() {
         match write_hooks(Some(&format!("\"{me}\" hook"))) {
-            Ok(Some(path)) => println!("Claude Code: added the chat hook to {} (the previous file is kept beside it as settings.json.before-wheelhouse).", path.display()),
-            Ok(None) => println!("Claude Code: the chat hook was already in place."),
+            Ok(Some(path)) => println!("Claude Code: added the Wheelhouse hooks and status line to {} (the previous file is kept beside it as settings.json.before-wheelhouse; your own status line still shows).", path.display()),
+            Ok(None) => println!("Claude Code: the Wheelhouse hooks and status line were already in place."),
             Err(e) => println!("Claude Code: could not add the chat hook: {e}"),
         }
     }
@@ -206,6 +252,13 @@ mod tests {
         assert_eq!(s["hooks"]["PreToolUse"], theirs["hooks"]["PreToolUse"]);
         set_hooks(&mut s, None);
         assert_eq!(s, theirs);
+        let mut line = json!({"statusLine": {"type": "command", "command": "mine.sh", "padding": 1}});
+        let kept = set_statusline(&mut line, Some("\"/x/wheelhouse\" statusline"), None);
+        assert_eq!(kept, Some(json!({"type": "command", "command": "mine.sh", "padding": 1})));
+        assert_eq!(line["statusLine"], json!({"type": "command", "command": "\"/x/wheelhouse\" statusline", "padding": 1}));
+        assert_eq!(set_statusline(&mut line, Some("\"/x/wheelhouse\" statusline"), kept.clone()), None, "ours is not remembered as theirs");
+        set_statusline(&mut line, None, kept);
+        assert_eq!(line["statusLine"]["command"], "mine.sh");
         let mut empty = json!({});
         set_hooks(&mut empty, Some("wheelhouse hook"));
         set_hooks(&mut empty, None);

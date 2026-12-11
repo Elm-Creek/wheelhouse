@@ -51,6 +51,8 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/chat/messages", get(chat_messages))
         .route("/v1/chat/post", post(chat_post))
         .route("/v1/chat/unread", get(chat_unread))
+        .route("/v1/usage", get(usage))
+        .route("/v1/agent/report", post(agent_report))
         .with_state(d)
 }
 
@@ -350,4 +352,14 @@ async fn job_run(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<Stri
 async fn job_report(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<JobBody>) -> Res<Value> {
     let Some(session) = caller(&h).session else { return Err(bad("a job report comes from the session running the job")) };
     user(d.job_report(&session, &b.result).map(|_| json!({"ok": true})))
+}
+
+async fn usage(State(d): State<Arc<Daemon>>) -> Res<wh_core::api::UsageView> {
+    user(d.usage_view())
+}
+
+/// An agent's hook or status line passing on what the agent told it.
+async fn agent_report(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(input): Json<Value>) -> Res<Value> {
+    let c = caller(&h);
+    user(d.agent_report(c.session.as_deref().unwrap_or(""), &input).map(|_| serde_json::json!({})))
 }

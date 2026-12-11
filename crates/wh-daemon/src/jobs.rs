@@ -559,7 +559,19 @@ async fn round(d: &Arc<Daemon>, watch: &mut HashMap<String, Watch>, busy_at: &mu
     if busy_at.elapsed() < d.cfg.timing.idle_for {
         return Ok(());
     }
+    let fleet_quota = d.fleet_quota().unwrap_or_default();
     for j in fold.jobs.values().filter(|j| j.kind == "idle" && d.can_run(j)) {
+        // Quota feeds routing: never start on an account at its limit, and when this one is
+        // nearly used up while another machine that may run the job has room, give that one first go.
+        if let Some(mine) = d.quota_of(&j.agent) {
+            if mine.exhausted() || mine.login == "expired" {
+                continue;
+            }
+            let roomier = fleet_quota.iter().any(|q| q.machine != d.id && q.agent == j.agent && (j.machines.is_empty() || j.machines.contains(&q.machine)) && !q.exhausted() && q.used().is_some_and(|u| u < 80.0));
+            if mine.used().is_some_and(|u| u >= 80.0) && roomier && busy_at.elapsed() < d.cfg.timing.idle_for * 3 {
+                continue;
+            }
+        }
         let rested = fold.last(&j.id).is_none_or(|r| now.saturating_sub(r.started_ms) >= j.min_interval_s * 1000);
         if rested && fold.open(&j.id, now).is_none() && d.find_repo(&j.repo, "").await.is_some() && d.try_run(j, 0, "").await? {
             *busy_at = tokio::time::Instant::now();

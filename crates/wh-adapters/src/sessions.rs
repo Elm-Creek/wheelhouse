@@ -248,6 +248,7 @@ impl Rex {
             branch,
             started_ms: 0,
             last_activity_ms: updated,
+            ..Default::default()
         })
     }
 }

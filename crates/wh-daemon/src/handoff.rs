@@ -233,6 +233,9 @@ impl Daemon {
             bail!("this machine is not in a fleet yet");
         }
         let view = self.fleet_view()?;
+        if matches!(req.to.to_lowercase().as_str(), "best" | "auto") {
+            req.to = self.best_target(&view, &req)?;
+        }
         let to = self.machine_id(&req.to)?;
         let target = view.machines.iter().find(|m| m.id == to).expect("machine_id returned a listed machine");
 
@@ -278,6 +281,14 @@ impl Daemon {
         }
         if let Some(why) = task.as_ref().and_then(|t| cannot_take(t, &hb)) {
             bail!("{} cannot take {}: {why}", target.name, task.as_ref().unwrap().id);
+        }
+        if let Some(q) = self.fleet_quota()?.into_iter().find(|q| q.machine == to && q.agent == found.session.agent) {
+            if q.login == "expired" {
+                bail!("{}'s {} login has expired; sign in there first", target.name, q.agent);
+            }
+            if q.exhausted() {
+                bail!("{}'s {} account is at its limit; pick another machine, or send to \"best\"", target.name, q.agent);
+            }
         }
 
         let id = req.id.clone().unwrap_or_else(|| hex::encode(wh_core::random_bytes::<4>()));
@@ -399,6 +410,38 @@ impl Daemon {
     }
 
     /// A session delivers the note it was asked for.
+    /// The machine with the most room left on its account that could take this session.
+    fn best_target(&self, view: &wh_core::api::FleetView, req: &SendRequest) -> Result<String> {
+        let task = match &req.task {
+            Some(t) => Some(self.task(t)?),
+            None => None,
+        };
+        let session = view.sessions.iter().find(|v| match (&req.session, &task) {
+            (Some(s), _) => v.session.id == *s || v.session.id.starts_with(&format!("{s}#")) || (s.len() >= 8 && v.session.id.contains(s.as_str())),
+            (None, Some(t)) => t.owner.as_ref().is_some_and(|o| v.machine_id == o.machine && wh_tasks::same_session(&v.session.id, &o.session)),
+            (None, None) => false,
+        });
+        let session = session.ok_or_else(|| anyhow!("that session is not running on any machine in the fleet"))?;
+        let quota = self.fleet_quota()?;
+        let mut best: Option<(f32, String)> = None;
+        for m in view.machines.iter().filter(|m| m.id != session.machine_id && m.status != "offline") {
+            let Some((hb, _)) = self.heartbeat_of(&m.id) else { continue };
+            if hb.session_adapter.is_empty() || hb.session_adapter == "none" || !hb.agents.contains(&session.session.agent) || task.as_ref().is_some_and(|t| cannot_take(t, &hb).is_some()) {
+                continue;
+            }
+            let q = quota.iter().find(|q| q.machine == m.id && q.agent == session.session.agent);
+            if q.is_some_and(|q| q.exhausted() || q.login == "expired") {
+                continue;
+            }
+            // A machine that reports nothing is taken as half used.
+            let used = q.and_then(|q| q.used()).unwrap_or(50.0);
+            if best.as_ref().is_none_or(|b| used < b.0) {
+                best = Some((used, m.name.clone()));
+            }
+        }
+        best.map(|b| b.1).ok_or_else(|| anyhow!("no other machine can take it right now: each is offline, lacks the agent or a tag, or is at its limit"))
+    }
+
     pub fn handoff_note(&self, session: &str, note: &str) -> Result<()> {
         if note.trim().is_empty() {
             bail!("the note is empty");

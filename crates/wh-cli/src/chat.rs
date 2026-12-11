@@ -76,6 +76,10 @@ pub async fn hook(c: &Client) {
     if c.identity().is_none() {
         return;
     }
+    // What the agent says about itself: where its transcript is, what it just ran.
+    if let Ok(v) = serde_json::from_str::<Value>(&input) {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), c.post::<_, Value>("/v1/agent/report", &v)).await;
+    }
     let Ok((text, msgs)) = unread(c, false).await else { return };
     if msgs.is_empty() {
         return;

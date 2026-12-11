@@ -2,6 +2,7 @@
 
 mod agents;
 mod chat;
+mod ops;
 mod dash;
 mod fmt;
 mod mcp;
@@ -122,6 +123,14 @@ enum Cmd {
     },
     /// Run by an agent's hooks to show it new messages. Reads the hook's input on standard input.
     Hook,
+    /// Run by Claude Code for its status line: reports limits to the daemon, then shows your own status line
+    Statusline,
+    /// Tokens used, estimated cost, and how much of each account's limit is left
+    Usage {
+        /// How many days to total
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+    },
     /// Serve the fleet's tools to an agent over MCP. Agents start this themselves.
     Mcp,
     /// Connect Claude Code and Codex on this machine to Wheelhouse.
@@ -603,6 +612,8 @@ async fn run(cli: Cli) -> Result<()> {
             println!("report received; stop now");
         }
         Cmd::Hook => chat::hook(&c).await,
+        Cmd::Statusline => ops::statusline(&c).await,
+        Cmd::Usage { days } => ops::usage(&c, days, json).await?,
         Cmd::Mcp => mcp::serve(c).await?,
         Cmd::Agents { cmd: AgentsCmd::Install } => agents::install()?,
         Cmd::Agents { cmd: AgentsCmd::Uninstall } => agents::uninstall()?,
