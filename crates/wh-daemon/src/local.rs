@@ -316,7 +316,7 @@ async fn chat_post(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(p): Json<cra
 /// What is waiting for the caller: `messages`, and `text` as an agent should be shown it.
 async fn chat_unread(State(d): State<Arc<Daemon>>, h: HeaderMap, Query(q): Query<ChatQuery>) -> Res<Value> {
     let c = caller(&h);
-    user(d.chat_unread(c.session.as_deref(), !q.peek).map(|m| json!({"text": if m.is_empty() { String::new() } else { crate::chat::for_agent(&m) }, "messages": m})))
+    user(d.chat_unread_in(c.session.as_deref(), !q.peek, Some(q.room.as_str()).filter(|r| !r.is_empty())).map(|m| json!({"text": if m.is_empty() { String::new() } else { crate::chat::for_agent(&m) }, "messages": m})))
 }
 
 // ---- jobs ----

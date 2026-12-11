@@ -122,3 +122,59 @@ export interface Handoff {
   task: string;
   worktree: string;
 }
+
+export interface ChatMessage {
+  id: string;
+  room: string;
+  body: string;
+  from_kind: "human" | "session" | "daemon";
+  from_session: string;
+  from_agent: string;
+  from_machine: string;
+  from_machine_name: string;
+  to: string[];
+  to_names: string[];
+  ts_ms: number;
+}
+
+export interface ChatRoom {
+  id: string;
+  name: string;
+  messages: number;
+  last_ms: number;
+  last_body: string;
+  unread: number;
+}
+
+export interface JobRun {
+  id: string;
+  job: string;
+  machine: string;
+  machine_name: string;
+  session: string;
+  started_ms: number;
+  ended_ms: number;
+  state: "starting" | "running" | "done" | "failed" | "stopped";
+  reason: string;
+  result: string;
+  tokens: number;
+  slot_ms: number;
+}
+
+export interface Job {
+  id: string;
+  kind: "idle" | "schedule";
+  name: string;
+  repo: string;
+  instructions: string;
+  agent: string;
+  machines: string[];
+  machine_names: string[];
+  budget_tokens: number;
+  min_interval_s: number;
+  when: string;
+  created_ms: number;
+  runs: JobRun[];
+  next_ms: number;
+  missed: boolean;
+}

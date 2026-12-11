@@ -4,12 +4,15 @@ Coordinates coding agents across several machines. Two apps share one core:
 Wheelhouse Control (fleet dashboard and operations) and Wheelhouse Tasks
 (distributed task board).
 
-This repository is at milestone 2. Milestone 1: the daemon, pairing, sync,
-metrics, the session list from Rex, the `wheelhouse` CLI with its terminal
-dashboard, and the Wheelhouse Control desktop app. Milestone 2: the task board
-(tasks, claims with leases, links to outside tickets), the agent tools over
-MCP, the Wheelhouse Tasks desktop app, and "Send to" handoff of a session and
-its uncommitted work to another machine.
+This repository is at milestone 3.
+
+1. The daemon, pairing, sync, metrics, the session list from Rex, the
+   `wheelhouse` CLI with its terminal dashboard, and Wheelhouse Control.
+2. The task board (tasks, claims with leases, links to outside tickets), the
+   agent tools over MCP, Wheelhouse Tasks, and "Send to" handoff of a session
+   and its uncommitted work to another machine.
+3. Chat between agents and the human, the idle queue, and per-machine
+   schedules, each with a screen in Wheelhouse Control.
 
 ## Layout
 
@@ -51,6 +54,17 @@ wheelhouse task create "Fix the flaky test" --url https://github.com/owner/repo/
 wheelhouse task list          # inside an agent session these act as that session
 wheelhouse send T-abc123 --to robin    # move the session holding a task, with its uncommitted work
 echo "$TOKEN" | wheelhouse provider set linear   # also jira, gitlab, sentry; GitHub uses `gh`
+```
+
+Chat, idle queue and schedules:
+
+```sh
+wheelhouse chat rooms                         # every room, with what is new for you
+wheelhouse chat post --to robin "pull main before you start"   # every session on robin
+wheelhouse chat read fleet
+wheelhouse queue add --repo app --budget 150000 "Check for outdated dependencies and report."
+wheelhouse schedule add --on robin --when "daily 07:30" --repo app "Review yesterday's logs; create tasks for anything that needs triage."
+wheelhouse schedule list
 ```
 
 Each machine needs Tailscale connected. Rex is optional; without it a machine
@@ -100,3 +114,48 @@ daemon as a git bundle. The target checks it out in a new worktree under
 adds the handoff note, the task and the transcript under `.wheelhouse/handoff`,
 and starts the same agent there. Nothing goes through a git remote. If any
 step fails the task and the session stay where they were.
+
+## How chat reaches an agent
+
+Messages are log entries, so they reach every machine. An agent is only
+interrupted by a message addressed to it, to its machine, or sent in its own
+room. How it is shown one depends on what it is doing:
+
+- Working: Claude Code runs `wheelhouse hook` after each tool call and before
+  it stops, and the hook hands over anything unread.
+- Not working: the daemon types into its terminal through Rex. The human's
+  message is typed as it is, which is the same as the human typing there; for
+  another agent's message only a note is typed, and the agent reads it with
+  `chat_unread`.
+
+Every delivery says whether a message is from the human (an instruction) or
+from another agent (information). An exchange between agents is cut off after
+eight replies, and a session may post twelve messages a minute.
+
+A session that stops for the human says so in its own room; a reply there is
+typed into its terminal.
+
+## How the idle queue and schedules work
+
+Both are jobs: a repository, instructions, an agent and a token budget. A
+machine is idle when it has had no working session and a processor under 20
+percent for ten minutes (`idle_minutes` and `idle_cpu` in `config.toml`). An
+idle machine claims a due job the way a session claims a task, so two idle
+machines never both run it. A scheduled job runs only on its own machine;
+when that machine was unavailable the others flag the run as missed, and the
+human can run it elsewhere.
+
+A job runs in a new worktree, with the agent started through Rex. The daemon
+reads the agent's own usage records as it goes. At the budget it tells the
+agent to report, and stops it a minute later if it has not. The result is
+posted to the fleet room. Counted tokens are input, output and cache writes;
+a Claude Code session uses about 35,000 before its first reply, so budgets
+below that stop a job after one turn.
+
+Claude Code asks once per repository whether a new worktree is trusted. Until
+that is answered on a machine, a job or handoff into that repository waits,
+and shows as "waiting on you".
+
+`agent_args` in `config.toml` adds arguments when a job starts an agent, for
+example `agent_args = { "claude-code" = ["--permission-mode", "acceptEdits"] }`.
+Without it an unattended agent stops at its first permission prompt.

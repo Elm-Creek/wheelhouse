@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { get, message, post } from "../../shared/api";
 import { ago, bytes, pct } from "../../shared/format";
-import type { Fleet, Handoff, Machine, MachineStatus, Session, SessionState } from "../../shared/types";
+import { Chat } from "./Chat";
+import { Jobs } from "./Jobs";
+import type { ChatRoom, Fleet, Handoff, Machine, MachineStatus, Session, SessionState } from "../../shared/types";
 
 // Status is never colour alone: every state has a glyph and a word.
 const MACHINE_STATUS: Record<MachineStatus, { glyph: string; label: string }> = {
@@ -236,12 +238,19 @@ export function App() {
     }
   };
 
+  const [tab, setTab] = useState<"fleet" | "chat" | "jobs">(() => (location.hash === "#chat" ? "chat" : location.hash === "#jobs" ? "jobs" : "fleet"));
+  const [unread, setUnread] = useState(0);
+
   useEffect(() => {
     let live = true;
-    const tick = () =>
+    const tick = () => {
       get<Fleet>("/v1/fleet")
         .then((f) => live && (setFleet(f), setError(null)))
         .catch((e) => live && setError(message(e)));
+      get<ChatRoom[]>("/v1/chat/rooms")
+        .then((r) => live && setUnread(r.reduce((n, x) => n + x.unread, 0)))
+        .catch(() => {});
+    };
     tick();
     const timer = setInterval(tick, 1000);
     return () => {
@@ -313,6 +322,23 @@ export function App() {
       )}
 
       {machines.length > 0 && (
+        <div className="tabs" role="tablist">
+          <button role="tab" aria-selected={tab === "fleet"} onClick={() => setTab("fleet")}>
+            Fleet
+          </button>
+          <button role="tab" aria-selected={tab === "chat"} onClick={() => setTab("chat")}>
+            Chat
+            {unread > 0 && <span className="badge">{unread} new</span>}
+          </button>
+          <button role="tab" aria-selected={tab === "jobs"} onClick={() => setTab("jobs")}>
+            Queue and schedules
+          </button>
+        </div>
+      )}
+      {machines.length > 0 && tab === "chat" && <Chat fleet={fleet!} />}
+      {machines.length > 0 && tab === "jobs" && <Jobs fleet={fleet!} />}
+
+      {machines.length > 0 && tab === "fleet" && (
         <>
           <section aria-label="Machines" className="machines">
             {machines.map((m) => (

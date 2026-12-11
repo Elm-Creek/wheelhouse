@@ -20,3 +20,281 @@ td.send button {
   margin-left: 6px;
   font-size: 12px;
 }
+
+/* ---- tabs ---- */
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--navy-line);
+}
+
+.tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fog);
+  padding: 8px 14px;
+}
+
+.tabs button[aria-selected="true"] {
+  color: var(--paper);
+  border-bottom-color: var(--sea-bright);
+}
+
+.badge {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--brass);
+  color: var(--navy);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.muted {
+  color: var(--fog);
+}
+
+/* ---- chat ---- */
+.chat {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: 16px;
+  height: calc(100vh - 210px);
+  min-height: 360px;
+}
+
+.chat nav {
+  overflow-y: auto;
+  border-right: 1px solid var(--navy-line);
+  padding-right: 12px;
+}
+
+.chat nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.room {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  border-color: transparent;
+  background: transparent;
+}
+
+.room.current {
+  background: var(--navy);
+  border-color: var(--sea);
+}
+
+.room-name {
+  font-weight: 600;
+}
+
+.room-last {
+  color: var(--fog);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: 10px;
+  min-height: 0;
+}
+
+.thread h2 {
+  margin: 0;
+}
+
+.messages {
+  overflow-y: auto;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.msg {
+  border-left: 3px solid var(--navy-line);
+  padding: 2px 0 2px 10px;
+}
+
+.msg-human {
+  border-left-color: var(--brass);
+}
+
+.msg-daemon {
+  border-left-color: var(--fog);
+}
+
+.msg header {
+  font-size: 12px;
+}
+
+.msg p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.from {
+  font-weight: 700;
+}
+
+.from-human {
+  color: var(--brass);
+}
+
+.from-agent {
+  color: var(--sea-bright);
+}
+
+.composer {
+  display: flex;
+  gap: 8px;
+}
+
+.composer input {
+  flex: 1;
+  min-width: 0;
+}
+
+.composer select {
+  max-width: 260px;
+}
+
+/* ---- jobs ---- */
+.jobs {
+  display: grid;
+  gap: 16px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.job-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.job {
+  border: 1px solid var(--navy-line);
+  border-radius: 8px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.job.missed {
+  border-color: var(--amber);
+}
+
+.job-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+
+.job-head .muted {
+  font-size: 12px;
+}
+
+.job-what,
+.job-result,
+.job-missed {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.job-result {
+  border-left: 3px solid var(--navy-line);
+  padding-left: 10px;
+  color: var(--fog);
+  max-height: 8.5em;
+  overflow-y: auto;
+}
+
+.job-missed {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.job-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 28px;
+  margin: 0;
+}
+
+.job-facts dt {
+  color: var(--fog);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.job-facts dd {
+  margin: 0;
+}
+
+.new-job {
+  display: grid;
+  gap: 12px;
+}
+
+.new-job .row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.new-job fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  gap: 20px;
+}
+
+.new-job legend {
+  color: var(--fog);
+  font-size: 12px;
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--paper);
+  font-size: 14px;
+}
+
+@media (max-width: 820px) {
+  .chat {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .new-job .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

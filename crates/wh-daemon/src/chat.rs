@@ -249,13 +249,18 @@ impl Daemon {
     /// Messages addressed to a reader that it has not been shown. With
     /// `mark`, they count as shown from now on.
     pub fn chat_unread(&self, session: Option<&str>, mark: bool) -> Result<Vec<ChatMessage>> {
+        self.chat_unread_in(session, mark, None)
+    }
+
+    /// The same, for one room only.
+    pub fn chat_unread_in(&self, session: Option<&str>, mark: bool, room: Option<&str>) -> Result<Vec<ChatMessage>> {
         let key = Self::reader_key(session);
         let seen = self.seen(&key);
         let ids: HashSet<&String> = seen.ids.iter().collect();
         // A session is not shown mail from before it existed.
         let born = session.and_then(|s| self.sessions_now.lock().unwrap().iter().find(|x| wh_tasks::same_session(&x.id, s)).map(|x| x.started_ms)).unwrap_or(0);
         let floor = wh_core::now_ms().saturating_sub(DAY_MS).max(born.saturating_sub(60_000));
-        let out: Vec<_> = self.chat_all()?.into_iter().filter(|m| m.ts_ms >= floor && !ids.contains(&m.id) && self.addressed(m, session)).collect();
+        let out: Vec<_> = self.chat_all()?.into_iter().filter(|m| m.ts_ms >= floor && !ids.contains(&m.id) && room.is_none_or(|r| m.room == r) && self.addressed(m, session)).collect();
         if mark && !out.is_empty() {
             self.mark_seen(&key, out.iter().map(|m| m.id.clone()))?;
         }

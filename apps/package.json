@@ -8,8 +8,8 @@
     "dev:tasks": "cd tasks && vite",
     "build:control": "cd control && tsc --noEmit && vite build",
     "build:tasks": "cd tasks && tsc --noEmit && vite build",
-    "app:control": "cd control && tauri build",
-    "app:tasks": "cd tasks && tauri build"
+    "app:control": "cd control && tauri build && codesign --force --deep -s - '../../target/release/bundle/macos/Wheelhouse Control.app'",
+    "app:tasks": "cd tasks && tauri build && codesign --force --deep -s - '../../target/release/bundle/macos/Wheelhouse Tasks.app'"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
