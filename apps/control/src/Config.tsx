@@ -219,6 +219,11 @@ export function Drift() {
                                 {r.status === "differs" ? "Copy this version to the others" : "Copy to the others"}
                               </button>
                             )}
+                            {r.copyable && r.status === "differs" && r.standard !== c.machine && (
+                              <button className="quiet" disabled={busy} onClick={() => act("mark the standard", () => post("/v1/drift/standard", { key: r.key, machine: c.machine }), `${name(c.machine)}'s copy of ${r.name} is marked as the standard.`)}>
+                                Mark as the standard
+                              </button>
+                            )}
                           </>
                         ) : (
                           <span className="muted">– none</span>
@@ -238,14 +243,12 @@ export function Drift() {
                   {confirm?.key === r.key && (
                     <tr className="confirm-row">
                       <td colSpan={shown.length + 3}>
-                        Replace {r.name} on every other online machine with {name(confirm.from)}'s version? What is replaced is kept in each machine's data folder.{" "}
+                        Copy {r.name} from {name(confirm.from)} to {shown.filter((m) => m.id !== confirm.from).map((m) => m.name).join(" and ")}?
+                        {r.status === "differs" && " The copy it replaces is kept in that machine's data folder."}{" "}
                         <button className="primary" disabled={busy} onClick={() => copy(confirm.key, confirm.from)}>
-                          Replace on the others
+                          Yes
                         </button>{" "}
-                        <button disabled={busy} onClick={() => act("mark the standard", () => post("/v1/drift/standard", { key: r.key, machine: confirm.from }), `${name(confirm.from)}'s copy of ${r.name} is marked as the standard.`)}>
-                          Only mark as the standard
-                        </button>{" "}
-                        <button onClick={() => setConfirm(null)}>Cancel</button>
+                        <button onClick={() => setConfirm(null)}>No</button>
                       </td>
                     </tr>
                   )}
@@ -425,9 +428,9 @@ export function Keys() {
                       Copy {r.name} from {shown[confirm.from].name} to {shown[confirm.to].name}
                       {r.cells[confirm.to].present ? ", replacing the value there" : ""}? It goes straight between the two machines.{" "}
                       <button className="primary" disabled={busy} onClick={copy}>
-                        Copy the key
+                        Yes
                       </button>{" "}
-                      <button onClick={() => setConfirm(null)}>Cancel</button>
+                      <button onClick={() => setConfirm(null)}>No</button>
                     </td>
                   </tr>
                 )}
