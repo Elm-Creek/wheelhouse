@@ -1099,4 +1099,26 @@ async fn what_only_the_human_may_do_is_confirmed_by_a_person_at_the_machine() {
     let err = agent.delete::<serde_json::Value>(&format!("/v1/tasks/{}", t.id)).await.unwrap_err().to_string();
     assert!(err.contains("only the human"), "{err}");
     assert!(!ASKED.lock().unwrap().iter().any(|r| r.contains(&t.id)));
+
+    // Alfred has no screen in use. The human, at Batman, has Alfred's questions asked there.
+    let batman = node("batman").await;
+    let code = alfred.d().pair_code().unwrap().code;
+    batman.d().join(&alfred.addr(), &code).await.unwrap();
+    assert!(alfred.d().presence_route_set(&Caller::human(), "alfred", true).is_err(), "a machine does not ask for itself");
+    batman.d().presence_route_set(&Caller::human(), "alfred", true).unwrap();
+    until("alfred to learn where to ask", Duration::from_secs(10), || alfred.d().presence_view().unwrap().iter().any(|a| a.name == "alfred" && a.at_name == "batman")).await;
+    let t: wh_core::api::Task = program.post("/v1/tasks", &serde_json::json!({"title": "ask-elsewhere"})).await.unwrap();
+    let _: serde_json::Value = program.delete(&format!("/v1/tasks/{}", t.id)).await.unwrap();
+    let want = format!("delete task {}, asked by ", t.id);
+    assert!(ASKED.lock().unwrap().iter().any(|r| r.starts_with(&want) && r.ends_with(", on alfred")), "{:?}", ASKED.lock().unwrap());
+    // A refusal there is a refusal here.
+    let err = program.remove_machine("nobody-home").await.unwrap_err().to_string();
+    assert!(err.contains("not confirmed") && err.contains("batman"), "{err}");
+    // With Batman out of reach the question falls back to Alfred's own screen.
+    stop(vec![batman]).await;
+    let t: wh_core::api::Task = program.post("/v1/tasks", &serde_json::json!({"title": "ask-at-home"})).await.unwrap();
+    let _: serde_json::Value = program.delete(&format!("/v1/tasks/{}", t.id)).await.unwrap();
+    let want = format!("delete task {}, asked by ", t.id);
+    assert!(ASKED.lock().unwrap().iter().any(|r| r.starts_with(&want) && !r.contains(", on ")));
+    stop(vec![alfred]).await;
 }

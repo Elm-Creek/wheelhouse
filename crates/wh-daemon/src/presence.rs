@@ -228,11 +228,11 @@ impl Daemon {
                 }
             }
             let reason = if app { format!("let Wheelhouse Control act for you until it is closed. It asks to {what}") } else { format!("{what}, asked by {}", peer.name) };
-            let ok = self.presence.confirm(&reason)?;
+            let ok = self.ask(&reason)?;
             let mut st = self.presence_state.lock().unwrap();
             if !ok {
                 st.refused.push(Instant::now());
-                bail!("not confirmed: only the human can {what}, and nobody confirmed it at {}", self.name);
+                bail!("not confirmed: only the human can {what}, and nobody confirmed it at {}", self.asked_at());
             }
             if app {
                 st.unlocked.insert(peer.clone());
@@ -246,6 +246,117 @@ impl Daemon {
         } else {
             slow()
         }
+    }
+}
+
+/// A machine with no screen in use has its questions asked on another.
+pub(crate) const ROUTE: &str = "presence.route";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Route {
+    /// The machine whose questions these are.
+    machine: String,
+    /// The machine that asks them; empty for its own screen.
+    at: String,
+}
+
+/// One machine and where the person is asked on its behalf.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct Asked {
+    pub machine: String,
+    pub name: String,
+    pub at: String,
+    pub at_name: String,
+}
+
+impl Daemon {
+    /// For each machine with a route, the machine that asks its questions.
+    fn presence_routes(&self) -> std::collections::HashMap<String, String> {
+        let mut out = std::collections::HashMap::new();
+        for ev in self.store.events_by_kind(ROUTE).unwrap_or_default() {
+            if let Ok(r) = ev.payload_as::<Route>() {
+                if r.at.is_empty() || r.at == r.machine {
+                    out.remove(&r.machine);
+                } else {
+                    out.insert(r.machine, r.at);
+                }
+            }
+        }
+        out
+    }
+
+    fn machine_name(&self, id: &str) -> String {
+        self.fleet_view().ok().and_then(|v| v.machines.into_iter().find(|m| m.id == id).map(|m| m.name)).unwrap_or_else(|| id.chars().take(8).collect())
+    }
+
+    fn asked_at(&self) -> String {
+        match self.presence_routes().get(&self.id) {
+            Some(at) => self.machine_name(at),
+            None => self.name.clone(),
+        }
+    }
+
+    /// Put the question to the person: on the machine this one's questions
+    /// are routed to, or on this machine's own screen when there is no route
+    /// or that machine cannot be reached.
+    fn ask(&self, reason: &str) -> Result<bool> {
+        if let Some(at) = self.presence_routes().get(&self.id).cloned() {
+            let multi = tokio::runtime::Handle::try_current().ok().filter(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+            if let Some(h) = multi {
+                let body = serde_json::to_vec(&serde_json::json!({ "reason": reason }))?;
+                let got: Result<serde_json::Value> = h.block_on(crate::peer::call_machine_raw(self, &at, "/peer/v1/presence/ask", body, Duration::from_secs(150)));
+                match got {
+                    Ok(v) => return Ok(v["confirmed"] == true),
+                    // It answered, and the answer was an error: that is final.
+                    Err(e) if e.to_string().contains(" answered ") => bail!("{} could not ask: {e:#}", self.machine_name(&at)),
+                    Err(e) => tracing::info!("asking on this machine instead: {e:#}"),
+                }
+            }
+        }
+        self.presence.confirm(reason)
+    }
+
+    /// A fellow machine has its question asked here.
+    pub(crate) async fn presence_asked(&self, from: &str, reason: &str) -> Result<bool> {
+        if self.presence_routes().get(from).map(String::as_str) != Some(self.id.as_str()) {
+            bail!("that machine's questions are not asked here");
+        }
+        let reason = format!("{reason}, on {}", self.machine_name(from));
+        let presence = self.presence.clone();
+        tokio::task::spawn_blocking(move || presence.confirm(&reason)).await?
+    }
+
+    /// Ask `machine`'s questions on this machine (`here`), or on its own screen again.
+    pub fn presence_route_set(&self, caller: &Caller, machine: &str, here: bool) -> Result<()> {
+        let m = self.machine_id(machine)?;
+        let name = self.machine_name(&m);
+        if here {
+            if m == self.id {
+                bail!("run this on the machine you sit at, naming the machine without a screen");
+            }
+            if self.presence_routes().contains_key(&self.id) {
+                bail!("{}'s own questions are asked on another machine, so it cannot ask for others", self.name);
+            }
+            self.human(caller, &format!("answer here the questions that confirm it is you acting on {name}"), true)?;
+            self.append(wh_core::Author::human(), ROUTE, &Route { machine: m, at: self.id.clone() })?;
+        } else {
+            self.human(caller, &format!("have {name} ask on its own screen again"), true)?;
+            self.append(wh_core::Author::human(), ROUTE, &Route { machine: m, at: String::new() })?;
+        }
+        Ok(())
+    }
+
+    pub fn presence_view(&self) -> Result<Vec<Asked>> {
+        let routes = self.presence_routes();
+        Ok(self
+            .fleet_view()?
+            .machines
+            .into_iter()
+            .map(|m| {
+                let at = routes.get(&m.id).cloned().unwrap_or_else(|| m.id.clone());
+                Asked { at_name: self.machine_name(&at), at, machine: m.id, name: m.name }
+            })
+            .collect())
     }
 }
 

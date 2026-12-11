@@ -272,7 +272,14 @@ daemon does not take a caller's word for who it is.
   a credential ask every time, also from Control.
 - Three refusals stop further questions for ten minutes.
 
-The question appears on the machine whose daemon received the request. An
+A machine with no screen in use can have its questions asked on the machine
+you sit at: there, run `wheelhouse confirm here --for <machine>`. The dialog
+then appears on your machine and says which machine it is for. If your
+machine cannot be reached the question falls back to the other's own screen.
+`wheelhouse confirm` shows where each machine asks; `wheelhouse confirm own
+--for <machine>` undoes it.
+
+Otherwise the question appears on the machine whose daemon received the request. An
 action for another machine is confirmed where you asked for it, and that
 machine's daemon vouches for it to the others. Over ssh the dialog appears on
 the remote machine's screen. On Linux there is no such question yet, and only

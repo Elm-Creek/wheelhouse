@@ -64,6 +64,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/ports", get(ports))
         .route("/v1/previews", get(previews).post(preview_share))
         .route("/v1/previews/{id}/revoke", post(preview_revoke))
+        .route("/v1/presence", get(presence_view).post(presence_route))
         .route("/v1/keys", get(keys))
         .route("/v1/keys/copy", post(key_copy))
         .route("/v1/drift", get(drift))
@@ -509,6 +510,20 @@ async fn drift_standard(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Jso
 
 async fn drift_profile(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<MarkBody>) -> Res<serde_json::Value> {
     user(d.drift_profile(&caller(&h), &b.key, b.on).map(|_| serde_json::json!({})))
+}
+
+async fn presence_view(State(d): State<Arc<Daemon>>) -> Res<Vec<crate::presence::Asked>> {
+    user(d.presence_view())
+}
+
+#[derive(Deserialize)]
+struct RouteBody {
+    machine: String,
+    here: bool,
+}
+
+async fn presence_route(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<RouteBody>) -> Res<Vec<crate::presence::Asked>> {
+    user(d.presence_route_set(&caller(&h), &b.machine, b.here).and_then(|_| d.presence_view()))
 }
 
 async fn keys(State(d): State<Arc<Daemon>>) -> Res<wh_core::api::KeysView> {

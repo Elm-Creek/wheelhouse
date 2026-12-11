@@ -34,6 +34,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/peer/v1/preview/share", post(preview_share))
         .route("/peer/v1/preview/revoke", post(preview_revoke))
         .route("/peer/v1/keys/fingerprint-key", post(fingerprint_key))
+        .route("/peer/v1/presence/ask", post(presence_ask))
         .route("/peer/v1/keys/send", post(key_send))
         .route("/peer/v1/keys/receive", post(key_receive))
         .route("/peer/v1/wip/{task}", post(wip_store).layer(DefaultBodyLimit::max(1024 * 1024 * 1024)))
@@ -127,6 +128,14 @@ async fn config_pull(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Byt
     let req: crate::drift::PullReq = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
     let hash = d.config_pull(&req).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     Ok(Json(serde_json::json!({"hash": hash})))
+}
+
+/// A machine without a screen in use has its question put to the person here.
+async fn presence_ask(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    let from = fellow(&d, &headers, "/peer/v1/presence/ask", &body)?;
+    let v: serde_json::Value = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let ok = d.presence_asked(&from, v["reason"].as_str().unwrap_or("")).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({ "confirmed": ok })))
 }
 
 /// A fellow machine asks for the key that fingerprints are made with.

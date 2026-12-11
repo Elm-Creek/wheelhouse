@@ -223,3 +223,17 @@ pub async fn log_scan(c: &Client) -> Result<()> {
     }
     bail!("{} places hold one of the strings", found.len())
 }
+
+/// Where each machine asks the person to confirm, and changing it.
+pub async fn confirm(c: &Client, set: Option<(String, bool)>) -> Result<()> {
+    let rows: Vec<Value> = match set {
+        Some((machine, here)) => c.post("/v1/presence", &json!({"machine": machine, "here": here})).await?,
+        None => c.get("/v1/presence").await?,
+    };
+    for r in &rows {
+        let (name, at) = (r["name"].as_str().unwrap_or(""), r["at_name"].as_str().unwrap_or(""));
+        println!("{name:<12} asks on {}", if r["machine"] == r["at"] { "its own screen".to_string() } else { at.to_string() });
+    }
+    println!("\nFor a machine with no screen in use, run on the machine you sit at:  wheelhouse confirm here --for <machine>\nBack to its own screen:  wheelhouse confirm own --for <machine>");
+    Ok(())
+}

@@ -192,6 +192,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<PreviewCmd>,
     },
+    /// Where each machine asks you to confirm that it is you (Touch ID or password)
+    Confirm {
+        #[command(subcommand)]
+        cmd: Option<ConfirmCmd>,
+    },
     /// The phone channel for alerts
     Notify {
         #[command(subcommand)]
@@ -277,6 +282,21 @@ enum PreviewCmd {
     },
     /// End a link
     Revoke { id: String },
+}
+
+#[derive(Subcommand)]
+enum ConfirmCmd {
+    /// Ask on this machine for a machine that has no screen in use. Run it where you sit
+    Here {
+        /// The machine without a screen
+        #[arg(long = "for")]
+        machine: String,
+    },
+    /// Have a machine ask on its own screen again
+    Own {
+        #[arg(long = "for")]
+        machine: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -780,6 +800,9 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Preview { cmd: None } => config::ports(&c, json).await?,
         Cmd::Preview { cmd: Some(PreviewCmd::Share { port, machine, public, hours, password }) } => config::preview_share(&c, machine, port, public, hours, password).await?,
         Cmd::Preview { cmd: Some(PreviewCmd::Revoke { id }) } => config::preview_revoke(&c, &id).await?,
+        Cmd::Confirm { cmd: None } => config::confirm(&c, None).await?,
+        Cmd::Confirm { cmd: Some(ConfirmCmd::Here { machine }) } => config::confirm(&c, Some((machine, true))).await?,
+        Cmd::Confirm { cmd: Some(ConfirmCmd::Own { machine }) } => config::confirm(&c, Some((machine, false))).await?,
         Cmd::Notify { cmd: NotifyCmd::Test } => ops::notify_test(&c).await?,
         Cmd::Notify { cmd: NotifyCmd::Pushover } => ops::notify_pushover(&c).await?,
         Cmd::Mcp => mcp::serve(c).await?,
