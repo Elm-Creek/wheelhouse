@@ -529,6 +529,7 @@ async fn an_idle_job_starts_by_itself_stops_at_its_budget_and_reports() {
     assert_eq!((run.state.as_str(), run.reason.as_str(), run.tokens, run.machine_name.as_str()), ("stopped", "token budget reached", 1180, "robin"));
     assert!(run.result.contains("3 outdated dependencies"));
     // The result is announced to the human in the fleet room.
+    until("the announcement to reach batman", Duration::from_secs(5), || !batman.d().chat_unread(None, false).unwrap().is_empty()).await;
     let said = batman.d().chat_unread(None, false).unwrap();
     assert!(said.len() == 1 && said[0].room == "fleet" && said[0].from_kind == "daemon" && said[0].body.contains("token budget reached") && said[0].body.contains("3 outdated"), "{said:?}");
 
