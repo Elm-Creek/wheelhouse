@@ -222,7 +222,9 @@ async fn racing_claims_leave_exactly_one_owner() {
         assert!(owners.iter().all(|o| *o == owners[0]), "every machine must name the same owner");
         let seen = batman.d().task(&task.id).unwrap();
         assert_eq!(seen.status, "claimed");
-        assert_eq!(seen.lost_claims.len(), 1, "the other claim is recorded as lost");
+        // Either both claims were written and one is recorded as lost, or the slower
+        // claimant already saw the owner and was refused before writing anything.
+        assert!(seen.lost_claims.len() == 1 || (seen.lost_claims.is_empty() && ra.is_ok() != rr.is_ok()), "the other claim is recorded as lost, or was refused outright");
         // At most one claimant was told it won, and never the loser.
         let winner_is_alfred = owners[0].machine == alfred.d().id;
         assert!(!(ra.is_ok() && rr.is_ok()), "both sessions were told they hold the task");
