@@ -30,6 +30,8 @@ pub(crate) struct Report {
 
 #[derive(Default)]
 pub(crate) struct State {
+    /// Requests whose answer is being typed right now, so the session moving on is not read as "answered at the terminal".
+    pub approving: std::collections::HashSet<String>,
     /// Parsed records, by file, with the modified time and size they were read at.
     cache: HashMap<PathBuf, (u64, u64, Arc<FileUsage>)>,
     /// Terminal id -> the record file its agent said it writes.

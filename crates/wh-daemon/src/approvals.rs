@@ -272,6 +272,9 @@ impl Daemon {
     /// The session moved on, so whatever it asked was answered where it runs.
     pub(crate) fn approvals_settle(&self, session: &str) -> Result<()> {
         for a in self.approvals_all()?.into_iter().filter(|a| a.answer.is_empty() && a.machine == self.id && wh_tasks::same_session(&a.session, session)) {
+            if self.usage.lock().unwrap().approving.contains(&a.id) {
+                continue;
+            }
             self.append(Author::daemon(), ANSWERED, &Answer { id: a.id, answer: "local".into() })?;
         }
         Ok(())
@@ -318,9 +321,12 @@ impl Daemon {
         if self.approvals_all()?.iter().filter(|x| x.answer.is_empty() && x.machine == self.id && wh_tasks::same_session(&x.session, &a.session)).last().is_some_and(|x| x.id != a.id) {
             bail!("the session has asked for something else since; answer its newest request");
         }
-        self.sessions.key(&s.id, if answer == "deny" { "escape" } else { "enter" }).await?;
-        self.append(Author::daemon(), ANSWERED, &Answer { id: a.id.clone(), answer: answer.to_string() })?;
-        Ok(())
+        // The session moves on the moment the key lands, often before this returns.
+        self.usage.lock().unwrap().approving.insert(a.id.clone());
+        let pressed = self.sessions.key(&s.id, if answer == "deny" { "escape" } else { "enter" }).await;
+        let recorded = pressed.and_then(|_| self.append(Author::daemon(), ANSWERED, &Answer { id: a.id.clone(), answer: answer.to_string() }).map(|_| ()));
+        self.usage.lock().unwrap().approving.remove(&a.id);
+        recorded
     }
 
     /// A peer passes on the human's answer. The rule, if any, is written by the machine the human used.
