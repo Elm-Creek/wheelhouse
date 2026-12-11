@@ -56,19 +56,21 @@ async fn node_with(name: &str, tweak: impl FnOnce(&mut Config)) -> Node {
         wip_push: Duration::from_millis(600),
         drift: Duration::from_millis(300),
         keys: Duration::from_millis(300),
+        ports: Duration::from_millis(200),
     };
     cfg.claude_dir = home.join("claude");
     cfg.codex_dir = home.join("codex");
     cfg.codex_poll = false;
     cfg.user_home = home.join("user");
     cfg.tool_versions = false;
+    cfg.port_scan = false;
     cfg.desktop_notify = false;
     cfg.idle_cpu = 101.0;
     cfg.repos_dir = home.join("repos");
     cfg.agents = Some(vec!["claude-code".into()]);
     tweak(&mut cfg);
     let sessions = Arc::new(FakeSessions::default());
-    let over = Overrides { sessions: Some(sessions.clone()), network: Some(Arc::new(Fixed("127.0.0.1".parse().unwrap()))) };
+    let over = Overrides { sessions: Some(sessions.clone()), network: Some(Arc::new(Fixed("127.0.0.1".parse().unwrap()))), exposer: Some(Arc::new(Direct)) };
     Node { handle: wh_daemon::start(cfg, over).await.unwrap(), sessions, home }
 }
 
@@ -955,6 +957,99 @@ async fn keys_are_listed_and_copied_without_a_value_ever_reaching_a_log() {
         }
         let db = std::fs::read(n.home.join("wheelhouse.db")).unwrap_or_default();
         assert!(!db.windows(14).any(|w| w == b"PLANTED-SECRET"), "a secret reached the database file");
+    }
+    stop(vec![batman, alfred, robin]).await;
+}
+
+/// Stands in for Tailscale: the "link" is the gate's own local address.
+struct Direct;
+
+#[async_trait::async_trait]
+impl wh_daemon::preview::Exposer for Direct {
+    async fn expose(&self, _public: bool, gate: u16, again: Option<u16>) -> anyhow::Result<(String, u16)> {
+        Ok((format!("http://127.0.0.1:{gate}"), again.unwrap_or(gate)))
+    }
+    async fn withdraw(&self, _public: bool, _outside: u16) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+/// A dev server that says which host it was asked for and whether it saw a password.
+async fn dev_server() -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut c, _)) = l.accept().await else { break };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = c.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let host = head.lines().find(|l| l.starts_with("host:")).unwrap_or("").to_string();
+                let body = format!("hello from the dev server; {host}; password seen: {}", head.contains("authorization"));
+                let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dev_server_is_shared_through_a_link_that_stops_working_when_revoked() {
+    let (batman, alfred, robin) = fleet().await;
+    let all = [&batman, &alfred, &robin];
+    let port = dev_server().await;
+    let me = agent_on(&alfred, "block:a1#7", "/tmp");
+    alfred.d().ports_set(vec![wh_core::api::Port { port, pid: 4242, command: "vite".into(), local_only: true, session: "block:a1#7".into(), repo: "shop".into(), ..Default::default() }]);
+    until("the port to be listed across the fleet", Duration::from_secs(10), || robin.d().ports().unwrap().iter().any(|p| p.port == port && p.machine_name == "alfred")).await;
+    let http = reqwest::Client::new();
+    let share = |public: bool, hours: Option<f64>, password: Option<&str>| wh_daemon::preview::ShareReq { machine: "alfred".into(), port, public, hours, password: password.map(String::from) };
+
+    // An agent may share on the private network, never publicly.
+    assert!(alfred.d().preview_share(&me, share(true, None, None)).await.is_err());
+    assert!(robin.d().preview_share(&Caller::session("block:r9#1", "claude-code"), share(true, None, None)).await.is_err());
+    let private = alfred.d().preview_share(&me, share(false, None, None)).await.unwrap();
+    assert_eq!((private.public, private.expires_ms, private.repo.as_str()), (false, 0, "shop"));
+    let got = http.get(&private.url).header("Host", "alfred.example.ts.net").header("X-Forwarded-For", "100.64.0.9").send().await.unwrap();
+    assert_eq!(got.status(), 200);
+    assert!(got.text().await.unwrap().contains(&format!("host: localhost:{port}")), "the dev server sees a local request");
+    assert!(alfred.d().preview_share(&me, share(false, None, None)).await.is_err(), "one link of each kind per port");
+    assert!(alfred.d().preview_share(&Caller::human(), wh_daemon::preview::ShareReq { port: 1, ..share(false, None, None) }).await.is_err(), "only ports a session holds");
+
+    // The human, sitting at Batman, shares the same server publicly with a password.
+    let public = batman.d().preview_share(&Caller::human(), share(true, None, Some("PLANTED-SECRET-linkpw"))).await.unwrap();
+    assert!(public.public && public.password && public.machine_name == "alfred");
+    let day = 24 * 3_600_000;
+    assert!(public.expires_ms > wh_core::now_ms() + day - 60_000 && public.expires_ms <= wh_core::now_ms() + day, "a public link ends after a day unless told otherwise");
+    assert_eq!(http.get(&public.url).send().await.unwrap().status(), 401);
+    assert_eq!(http.get(&public.url).basic_auth("", Some("wrong-guess")).send().await.unwrap().status(), 401);
+    let got = http.get(&public.url).basic_auth("", Some("PLANTED-SECRET-linkpw")).send().await.unwrap();
+    assert_eq!(got.status(), 200);
+    assert!(got.text().await.unwrap().contains("password seen: false"), "the link's password stays at the gate");
+
+    // One list shows everything exposed and who opened it.
+    until("the list to show both links and an opener", Duration::from_secs(10), || robin.d().previews(false).unwrap().len() == 2 && robin.d().previews(false).unwrap().iter().any(|p| p.opened.iter().any(|o| o.who == "100.64.0.9" && o.count == 1))).await;
+    // An agent cannot revoke someone else's link; the human can, from any machine, and it stops at once.
+    assert!(robin.d().preview_revoke(&Caller::session("block:r9#1", "claude-code"), &public.id).await.is_err());
+    robin.d().preview_revoke(&Caller::human(), &public.id).await.unwrap();
+    assert!(http.get(&public.url).basic_auth("", Some("PLANTED-SECRET-linkpw")).send().await.is_err(), "a revoked link no longer answers");
+    assert_eq!(http.get(&private.url).send().await.unwrap().status(), 200, "the other link is untouched");
+    alfred.d().preview_revoke(&me, &private.id).await.unwrap();
+    assert!(http.get(&private.url).send().await.is_err());
+
+    // A link with an end time stops by itself.
+    let brief = alfred.d().preview_share(&Caller::human(), share(false, Some(0.0003), None)).await.unwrap();
+    assert_eq!(http.get(&brief.url).send().await.unwrap().status(), 200);
+    until("the link to end by itself", Duration::from_secs(10), || alfred.d().previews(true).unwrap().iter().any(|p| p.id == brief.id && p.ended_why == "expired")).await;
+    assert!(http.get(&brief.url).send().await.is_err());
+    until("the logs to agree", Duration::from_secs(10), || converged(&all)).await;
+    assert!(batman.d().previews(false).unwrap().is_empty());
+    let said = batman.d().audit(&wh_daemon::audit::Query { category: "link".into(), ..Default::default() }).unwrap();
+    assert_eq!(said.len(), 6, "{said:#?}");
+    for n in all {
+        let (_, _, found) = n.d().log_scan(&["PLANTED-SECRET".to_string()]).unwrap();
+        assert!(found.is_empty(), "{found:?}");
     }
     stop(vec![batman, alfred, robin]).await;
 }

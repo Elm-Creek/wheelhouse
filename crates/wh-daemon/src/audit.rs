@@ -190,6 +190,8 @@ fn describe(ev: &Event, names: &HashMap<String, String>) -> Option<(&'static str
         "drift.copied" => ("config", format!("copied {} from {} to {}{}", s("key"), name(&s("from")), name(&s("to")), if s("why") == "profile" { " (sync profile)" } else { "" })),
         "drift.standard" => ("config", if s("machine").is_empty() { format!("cleared the standard for {}", s("key")) } else { format!("marked {}'s copy of {} as the standard", name(&s("machine")), s("key")) }),
         "drift.profile" => ("config", format!("{} {} the sync profile", if p["on"] == true { "added" } else { "removed" }, if p["on"] == true { format!("{} to", s("key")) } else { format!("{} from", s("key")) })),
+        "preview.shared" => ("link", format!("shared port {} {}{}{}: {}", p["port"], if p["public"] == true { "publicly" } else { "on the private network" }, if p["password"] == true { ", with a password" } else { "" }, if p["expires_ms"].as_u64().unwrap_or(0) > 0 { ", with an end time" } else { "" }, s("url"))),
+        "preview.revoked" => ("link", format!("link {} ended ({})", s("id"), if s("reason").is_empty() { "revoked".to_string() } else { s("reason") })),
         "key.copied" => ("key", format!("copied the key {} ({}) from {} to {}", s("name"), s("location"), name(&s("from")), name(&s("to")))),
         "alert.raised" => ("alert", format!("alert: {}", if s("title").is_empty() { s("text") } else { s("title") })),
         "alert.cleared" => ("alert", format!("alert cleared: {}", s("key").split(':').next().unwrap_or_default())),

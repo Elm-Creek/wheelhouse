@@ -61,6 +61,9 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/notify/pushover", post(notify_set))
         .route("/v1/agent/report", post(agent_report))
         .route("/v1/log/scan", post(log_scan))
+        .route("/v1/ports", get(ports))
+        .route("/v1/previews", get(previews).post(preview_share))
+        .route("/v1/previews/{id}/revoke", post(preview_revoke))
         .route("/v1/keys", get(keys))
         .route("/v1/keys/copy", post(key_copy))
         .route("/v1/drift", get(drift))
@@ -482,4 +485,20 @@ struct ScanBody {
 
 async fn log_scan(State(d): State<Arc<Daemon>>, Json(b): Json<ScanBody>) -> Res<serde_json::Value> {
     user(d.log_scan(&b.needles).map(|(events, state, found)| serde_json::json!({"events": events, "state": state, "found": found})))
+}
+
+async fn ports(State(d): State<Arc<Daemon>>) -> Res<Vec<wh_core::api::Port>> {
+    user(d.ports())
+}
+
+async fn previews(State(d): State<Arc<Daemon>>, Query(q): Query<AlertQuery>) -> Res<Vec<wh_core::api::Preview>> {
+    user(d.previews(q.all))
+}
+
+async fn preview_share(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<crate::preview::ShareReq>) -> Res<wh_core::api::Preview> {
+    user(d.preview_share(&caller(&h), b).await)
+}
+
+async fn preview_revoke(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>) -> Res<serde_json::Value> {
+    user(d.preview_revoke(&caller(&h), &id).await.map(|_| serde_json::json!({})))
 }

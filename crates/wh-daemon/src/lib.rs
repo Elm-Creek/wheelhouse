@@ -8,6 +8,7 @@ pub mod approvals;
 pub mod audit;
 pub mod drift;
 pub mod keys;
+pub mod preview;
 pub mod config;
 mod failover;
 mod handoff;
@@ -59,6 +60,7 @@ impl<E: Into<anyhow::Error>> From<E> for ApiErr {
 pub struct Overrides {
     pub sessions: Option<Arc<dyn SessionAdapter>>,
     pub network: Option<Arc<dyn Network>>,
+    pub exposer: Option<Arc<dyn preview::Exposer>>,
 }
 
 pub(crate) struct Offer {
@@ -109,6 +111,8 @@ pub struct Daemon {
     pub(crate) usage: Mutex<usage::State>,
     pub(crate) drift: Mutex<drift::State>,
     pub(crate) keys: Mutex<keys::State>,
+    pub(crate) preview: Mutex<preview::State>,
+    pub(crate) exposer: Arc<dyn preview::Exposer>,
     /// This daemon, for jobs that outlive the call that starts them.
     pub(crate) me: std::sync::Weak<Daemon>,
 }
@@ -253,6 +257,8 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
         usage: Mutex::new(Default::default()),
         drift: Mutex::new(Default::default()),
         keys: Mutex::new(Default::default()),
+        preview: Mutex::new(Default::default()),
+        exposer: over.exposer.clone().unwrap_or_else(|| Arc::new(preview::TailscaleExposer)),
         cfg,
     });
     daemon.reload_members()?;
@@ -285,6 +291,7 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     tasks.push(tokio::spawn(audit::commits(daemon.clone())));
     tasks.push(tokio::spawn(drift::watch(daemon.clone())));
     tasks.push(tokio::spawn(keys::watch(daemon.clone())));
+    tasks.push(tokio::spawn(preview::watch(daemon.clone())));
     Ok(Handle { daemon, tasks })
 }
 

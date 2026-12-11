@@ -31,6 +31,8 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/peer/v1/approve", post(approve))
         .route("/peer/v1/config/read", post(config_read).layer(DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route("/peer/v1/config/pull", post(config_pull))
+        .route("/peer/v1/preview/share", post(preview_share))
+        .route("/peer/v1/preview/revoke", post(preview_revoke))
         .route("/peer/v1/keys/fingerprint-key", post(fingerprint_key))
         .route("/peer/v1/keys/send", post(key_send))
         .route("/peer/v1/keys/receive", post(key_receive))
@@ -146,6 +148,21 @@ async fn key_receive(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Byt
     fellow(&d, &headers, "/peer/v1/keys/receive", &body)?;
     let parcel: crate::keys::Parcel = serde_json::from_slice(&body).map_err(|_| ApiErr(StatusCode::BAD_REQUEST, "damaged parcel".into()))?;
     d.key_receive(&parcel).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({})))
+}
+
+/// Someone on another machine shares a port that a session here listens on.
+async fn preview_share(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/preview/share", &body)?;
+    let relay: crate::preview::Relay = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let id = d.preview_host(relay).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({"id": id})))
+}
+
+async fn preview_revoke(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/preview/revoke", &body)?;
+    let relay: crate::preview::RevokeRelay = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
+    d.preview_end(&relay, "revoked").await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     Ok(Json(serde_json::json!({})))
 }
 

@@ -40,6 +40,8 @@ pub struct Timing {
     pub drift: Duration,
     /// How often this machine's credentials are listed.
     pub keys: Duration,
+    /// How often listening ports are looked for and links checked.
+    pub ports: Duration,
 }
 
 impl Default for Timing {
@@ -64,6 +66,7 @@ impl Default for Timing {
             wip_push: Duration::from_secs(900),
             drift: Duration::from_secs(20),
             keys: Duration::from_secs(60),
+            ports: Duration::from_secs(10),
         }
     }
 }
@@ -101,6 +104,8 @@ pub struct Config {
     pub user_home: PathBuf,
     /// Whether to ask the installed tools for their versions.
     pub tool_versions: bool,
+    /// Whether to look for the ports sessions listen on.
+    pub port_scan: bool,
     pub claude_dir: PathBuf,
     pub codex_dir: PathBuf,
     /// Ask Codex itself for the account's limits now and then. Off in tests.
@@ -195,6 +200,7 @@ impl Config {
             codex_dir: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex/sessions"),
             user_home: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()),
             tool_versions: true,
+            port_scan: true,
             codex_poll: true,
             prices: builtin_prices(),
             alert_waiting: Duration::from_secs(600),

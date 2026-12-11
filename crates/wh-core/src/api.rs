@@ -780,3 +780,50 @@ pub struct KeysView {
     pub rows: Vec<KeyRow>,
     pub now_ms: u64,
 }
+
+/// A port a session's process is listening on.
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct Port {
+    #[serde(default)]
+    pub machine: String,
+    #[serde(default)]
+    pub machine_name: String,
+    pub port: u16,
+    pub pid: u32,
+    pub command: String,
+    /// Listening on this machine only, so other devices cannot reach it without a link.
+    pub local_only: bool,
+    pub session: String,
+    pub task: String,
+    pub repo: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct Opener {
+    /// The Tailscale user on the private network; otherwise the address.
+    pub who: String,
+    pub count: u32,
+    pub last_ms: u64,
+}
+
+/// A shared link to a dev server.
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+pub struct Preview {
+    pub id: String,
+    pub machine: String,
+    pub machine_name: String,
+    pub port: u16,
+    pub public: bool,
+    pub url: String,
+    /// 0 when the link does not end by itself.
+    pub expires_ms: u64,
+    pub password: bool,
+    pub session: String,
+    pub task: String,
+    pub repo: String,
+    pub shared_ms: u64,
+    pub shared_by: String,
+    pub opened: Vec<Opener>,
+    pub ended_ms: u64,
+    pub ended_why: String,
+}
