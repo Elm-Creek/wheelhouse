@@ -70,7 +70,8 @@ async fn node_with(name: &str, tweak: impl FnOnce(&mut Config)) -> Node {
     cfg.agents = Some(vec!["claude-code".into()]);
     tweak(&mut cfg);
     let sessions = Arc::new(FakeSessions::default());
-    let over = Overrides { sessions: Some(sessions.clone()), network: Some(Arc::new(Fixed("127.0.0.1".parse().unwrap()))), exposer: Some(Arc::new(Direct)) };
+    let presence: Arc<dyn wh_daemon::presence::Presence> = Arc::new(Person::default());
+    let over = Overrides { sessions: Some(sessions.clone()), network: Some(Arc::new(Fixed("127.0.0.1".parse().unwrap()))), exposer: Some(Arc::new(Direct)), presence: Some(presence.clone()), ignore_ancestors: true };
     Node { handle: wh_daemon::start(cfg, over).await.unwrap(), sessions, home }
 }
 
@@ -1057,4 +1058,45 @@ async fn a_dev_server_is_shared_through_a_link_that_stops_working_when_revoked()
         assert!(found.is_empty(), "{found:?}");
     }
     stop(vec![batman, alfred, robin]).await;
+}
+
+/// Stands in for the person at the machine: says yes, except to anything that
+/// names "nobody-home", and keeps what it was asked.
+#[derive(Default)]
+struct Person;
+
+static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+impl wh_daemon::presence::Presence for Person {
+    fn confirm(&self, reason: &str) -> anyhow::Result<bool> {
+        ASKED.lock().unwrap().push(reason.to_string());
+        Ok(!reason.contains("nobody-home"))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_only_the_human_may_do_is_confirmed_by_a_person_at_the_machine() {
+    let alfred = node("alfred").await;
+    alfred.d().init_fleet("presence").unwrap();
+    // A program talking to the socket and naming no session is not taken for the human:
+    // the person at the machine is asked, and told what for.
+    let program = wh_client::Client::new(&alfred.home).acting_as(None);
+    let t: wh_core::api::Task = program.post("/v1/tasks", &serde_json::json!({"title": "confirm-me"})).await.unwrap();
+    let _: serde_json::Value = program.delete(&format!("/v1/tasks/{}", t.id)).await.unwrap();
+    let want = format!("delete task {}, asked by ", t.id);
+    assert!(ASKED.lock().unwrap().iter().any(|r| r.starts_with(&want)), "{:?}", ASKED.lock().unwrap());
+    // Reading and ordinary work ask nothing.
+    let before = ASKED.lock().unwrap().iter().filter(|r| r.contains("confirm-me")).count();
+    let _: Vec<wh_core::api::Task> = program.get("/v1/tasks?all=true").await.unwrap();
+    assert_eq!(ASKED.lock().unwrap().iter().filter(|r| r.contains("confirm-me")).count(), before);
+
+    // When nobody confirms, nothing happens.
+    let err = program.remove_machine("nobody-home").await.unwrap_err().to_string();
+    assert!(err.contains("not confirmed"), "{err}");
+    // A caller that names a session is refused outright, and nobody is bothered.
+    let agent = wh_client::Client::new(&alfred.home).acting_as(Some(wh_client::Identity { session: "block:x#1".into(), agent: "claude-code".into() }));
+    let t: wh_core::api::Task = agent.post("/v1/tasks", &serde_json::json!({"title": "agent-made"})).await.unwrap();
+    let err = agent.delete::<serde_json::Value>(&format!("/v1/tasks/{}", t.id)).await.unwrap_err().to_string();
+    assert!(err.contains("only the human"), "{err}");
+    assert!(!ASKED.lock().unwrap().iter().any(|r| r.contains(&t.id)));
 }

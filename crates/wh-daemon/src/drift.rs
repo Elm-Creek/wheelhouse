@@ -918,9 +918,7 @@ impl Daemon {
 
     /// Copy one machine's item over the others'. Only the human does this.
     pub async fn drift_copy(&self, caller: &Caller, req: &CopyReq) -> Result<CopyResult> {
-        if caller.session.is_some() {
-            bail!("only the human copies configuration between machines");
-        }
+        self.human(caller, &format!("copy {} from {} to other machines", req.key, req.from), false)?;
         let kind = req.key.split('/').nth(1).unwrap_or("");
         if !copyable(kind) {
             bail!("{} cannot be copied by Wheelhouse: it holds paths and credentials particular to a machine. Change it by hand.", req.key);
@@ -976,9 +974,7 @@ impl Daemon {
 
     /// Mark one machine's copy as the standard, or clear the mark with an empty machine.
     pub fn drift_standard(&self, caller: &Caller, key: &str, machine: &str) -> Result<()> {
-        if caller.session.is_some() {
-            bail!("only the human marks a standard");
-        }
+        self.human(caller, &format!("mark the standard copy of {key}"), false)?;
         let machine = if machine.is_empty() {
             String::new()
         } else {
@@ -997,9 +993,7 @@ impl Daemon {
 
     /// Add an item to the sync profile, or take it out.
     pub fn drift_profile(&self, caller: &Caller, key: &str, on: bool) -> Result<()> {
-        if caller.session.is_some() {
-            bail!("only the human changes the sync profile");
-        }
+        self.human(caller, &format!("{} {key} identical on every machine", if on { "keep" } else { "stop keeping" }), false)?;
         if on && !copyable(key.split('/').nth(1).unwrap_or("")) {
             bail!("{key} cannot be kept in step by Wheelhouse; only skills, commands, subagents and instruction files can");
         }

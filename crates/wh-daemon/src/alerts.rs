@@ -110,9 +110,7 @@ impl Daemon {
     }
 
     pub fn alert_ack(&self, caller: &Caller, key: &str) -> Result<u32> {
-        if caller.session.is_some() {
-            bail!("only the human acknowledges alerts");
-        }
+        self.human(caller, "acknowledge an alert", false)?;
         let mut n = 0;
         for a in self.alerts(false)?.into_iter().filter(|a| a.acked_ms == 0 && (key == "all" || a.key == key)) {
             self.append(caller.author(), ACKED, &Key { key: a.key })?;
@@ -287,9 +285,7 @@ impl Daemon {
 
     /// Keep the two Pushover keys in this machine's keystore. They are never written to the log.
     pub fn notify_set(&self, caller: &Caller, token: &str, user: &str) -> Result<()> {
-        if caller.session.is_some() {
-            bail!("only the human sets up notifications");
-        }
+        self.human(caller, "store the keys for phone notifications", true)?;
         self.keystore.set("notify-pushover-token", token.trim())?;
         self.keystore.set("notify-pushover-user", user.trim())?;
         Ok(())

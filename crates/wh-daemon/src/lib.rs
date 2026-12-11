@@ -8,6 +8,7 @@ pub mod approvals;
 pub mod audit;
 pub mod drift;
 pub mod keys;
+pub mod presence;
 pub mod preview;
 pub mod config;
 mod failover;
@@ -61,6 +62,11 @@ pub struct Overrides {
     pub sessions: Option<Arc<dyn SessionAdapter>>,
     pub network: Option<Arc<dyn Network>>,
     pub exposer: Option<Arc<dyn preview::Exposer>>,
+    /// How to confirm that a person is present. Default: the system's own question.
+    pub presence: Option<Arc<dyn presence::Presence>>,
+    /// Tests only: do not look for an agent above a calling process. The test
+    /// runner may itself be run by an agent, which must not change the result.
+    pub ignore_ancestors: bool,
 }
 
 pub(crate) struct Offer {
@@ -113,6 +119,10 @@ pub struct Daemon {
     pub(crate) keys: Mutex<keys::State>,
     pub(crate) preview: Mutex<preview::State>,
     pub(crate) exposer: Arc<dyn preview::Exposer>,
+    pub(crate) presence: Arc<dyn presence::Presence>,
+    pub(crate) presence_ask: Mutex<()>,
+    pub(crate) ignore_ancestors: bool,
+    pub(crate) presence_state: Mutex<presence::State>,
     /// This daemon, for jobs that outlive the call that starts them.
     pub(crate) me: std::sync::Weak<Daemon>,
 }
@@ -259,6 +269,10 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
         keys: Mutex::new(Default::default()),
         preview: Mutex::new(Default::default()),
         exposer: over.exposer.clone().unwrap_or_else(|| Arc::new(preview::TailscaleExposer)),
+        presence: over.presence.clone().unwrap_or_else(presence::system),
+        presence_ask: Mutex::new(()),
+        ignore_ancestors: over.ignore_ancestors,
+        presence_state: Mutex::new(Default::default()),
         cfg,
     });
     daemon.reload_members()?;
@@ -267,7 +281,7 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     let mut tasks = Vec::new();
     let app = local::router(daemon.clone());
     tasks.push(tokio::spawn(async move {
-        if let Err(e) = axum::serve(local_listener, app).await {
+        if let Err(e) = axum::serve(local_listener, app.into_make_service_with_connect_info::<local::PeerPid>()).await {
             tracing::error!("local API stopped: {e}");
         }
     }));

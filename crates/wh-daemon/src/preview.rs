@@ -625,6 +625,9 @@ impl Daemon {
         if req.public && caller.session.is_some() {
             bail!("only the human shares a public link. Share on the private network, or ask the human.");
         }
+        if req.public {
+            self.human(caller, &format!("share port {} on the public internet", req.port), true)?;
+        }
         let machine = if req.machine.is_empty() {
             self.id.clone()
         } else {

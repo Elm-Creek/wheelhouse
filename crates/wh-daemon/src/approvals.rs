@@ -286,6 +286,7 @@ impl Daemon {
         if caller.session.is_some() {
             bail!("only the human approves; an agent's message is never an approval");
         }
+        self.human(caller, &format!("answer \"{}\" to the permission request {id}", answer.replace('_', " for the ")), false)?;
         if !matches!(answer, "allow" | "deny" | "allow_task") {
             bail!("answer with allow, deny or allow_task");
         }

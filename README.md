@@ -253,3 +253,32 @@ a revoked link stops at once. Funnel must be allowed for the machine in the
 tailnet's policy, and allows three public links per machine. Agents can
 share on the private network; only the human shares publicly.
 
+## How the daemon tells you from a program
+
+Deleting tasks, approving, copying keys and configuration, sharing a public
+link, pairing and removing machines, and storing credentials are for the
+human only. Every program on a machine runs as you, agents included, so the
+daemon does not take a caller's word for who it is.
+
+- It looks at the process on the other end of its socket and at that
+  process's ancestors. A call that descends from an agent is that agent's,
+  whether or not it says so, and is refused for these actions.
+- For any other caller it has macOS ask the person at the machine: Touch ID,
+  Apple Watch or the login password, in a system dialog that names the
+  action and the program asking. From the command line that is once per
+  action. Wheelhouse Control is asked once each time it is opened, and then
+  acts for you until it is closed.
+- Copying a key, a public link, pairing or removing a machine, and storing
+  a credential ask every time, also from Control.
+- Three refusals stop further questions for ten minutes.
+
+The question appears on the machine whose daemon received the request. An
+action for another machine is confirmed where you asked for it, and that
+machine's daemon vouches for it to the others. Over ssh the dialog appears on
+the remote machine's screen. On Linux there is no such question yet, and only
+the ancestry check applies.
+
+What this does not stop: a program running as you that replaces the
+Wheelhouse binaries or edits the daemon's files. Signing the apps with a
+Developer ID would close part of that.
+

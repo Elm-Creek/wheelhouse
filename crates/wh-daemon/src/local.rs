@@ -71,6 +71,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/drift/copy", post(drift_copy))
         .route("/v1/drift/standard", post(drift_standard))
         .route("/v1/drift/profile", post(drift_profile))
+        .layer(axum::middleware::from_fn_with_state(d.clone(), identify))
         .with_state(d)
 }
 
@@ -91,12 +92,14 @@ struct Init {
     fleet_name: Option<String>,
 }
 
-async fn init(State(d): State<Arc<Daemon>>, Json(req): Json<Init>) -> Res<Status> {
+async fn init(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(req): Json<Init>) -> Res<Status> {
+    d.human(&caller(&h), "start a new fleet on this machine", true).map_err(|e| bad(e.to_string()))?;
     d.init_fleet(req.fleet_name.as_deref().unwrap_or("fleet")).map_err(|e| bad(e.to_string()))?;
     Ok(Json(crate::view::status(&d)?))
 }
 
-async fn pair_code(State(d): State<Arc<Daemon>>) -> Res<PairCode> {
+async fn pair_code(State(d): State<Arc<Daemon>>, h: HeaderMap) -> Res<PairCode> {
+    d.human(&caller(&h), "make a code that lets another machine join this fleet", true).map_err(|e| bad(e.to_string()))?;
     Ok(Json(d.pair_code().map_err(|e| bad(e.to_string()))?))
 }
 
@@ -106,7 +109,8 @@ struct Join {
     code: String,
 }
 
-async fn join(State(d): State<Arc<Daemon>>, Json(req): Json<Join>) -> Res<Value> {
+async fn join(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(req): Json<Join>) -> Res<Value> {
+    d.human(&caller(&h), &format!("join this machine to the fleet at {}", req.addr), true).map_err(|e| bad(e.to_string()))?;
     let resp = d.join(&req.addr, &req.code).await.map_err(|e| bad(e.to_string()))?;
     Ok(Json(json!({"fleet_id": resp.fleet_id, "fleet_name": resp.fleet_name, "sponsor": resp.sponsor_name})))
 }
@@ -158,7 +162,8 @@ struct Tags {
     remove: Vec<String>,
 }
 
-async fn tags(State(d): State<Arc<Daemon>>, Json(req): Json<Tags>) -> Res<Value> {
+async fn tags(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(req): Json<Tags>) -> Res<Value> {
+    d.human(&caller(&h), "change this machine's tags", false).map_err(|e| bad(e.to_string()))?;
     if !d.initialized() {
         return Err(bad("this machine is not in a fleet yet"));
     }
@@ -183,7 +188,8 @@ struct Remove {
     machine: String,
 }
 
-async fn remove(State(d): State<Arc<Daemon>>, Json(req): Json<Remove>) -> Res<Value> {
+async fn remove(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(req): Json<Remove>) -> Res<Value> {
+    d.human(&caller(&h), &format!("remove the machine {} from the fleet", req.machine), true).map_err(|e| bad(e.to_string()))?;
     let view = crate::view::fleet(&d)?;
     let want = req.machine.trim().to_lowercase();
     let hits: Vec<_> = view.machines.iter().filter(|m| m.name.to_lowercase() == want || (want.len() >= 6 && m.id.starts_with(&want))).collect();
@@ -206,14 +212,53 @@ async fn remove(State(d): State<Arc<Daemon>>, Json(req): Json<Remove>) -> Res<Va
 use crate::tasks::{Caller, Filter, NewTask};
 use wh_core::api::{Handoff, Task};
 
-/// The client says who is asking. An agent's tools and CLI fill these in;
-/// without them the caller is the human.
+/// Who is asking. The daemon's own look at the calling process decides
+/// (see `identify`); a client may name its session, which only ever lowers
+/// what it may do.
 fn caller(h: &HeaderMap) -> Caller {
     let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    match get("x-wh-session") {
+    let mut c = match get("x-wh-session") {
         s if s.is_empty() => Caller::human(),
         s => Caller::session(&s, &get("x-wh-agent")),
+    };
+    // Without a known program on the other end nobody can be asked, so nothing is taken on trust.
+    c.peer = Some(crate::presence::Peer::parse(&get(VIA)).unwrap_or(crate::presence::Peer { pid: 0, start: 0, name: "an unknown program".into() }));
+    c
+}
+
+const VIA: &str = "x-wh-via";
+
+/// The process id on the other end of a connection to the local socket.
+#[derive(Clone, Copy)]
+pub struct PeerPid(Option<u32>);
+
+impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, tokio::net::UnixListener>> for PeerPid {
+    fn connect_info(stream: axum::serve::IncomingStream<'_, tokio::net::UnixListener>) -> Self {
+        Self(stream.io().peer_cred().ok().and_then(|c| c.pid()).map(|p| p as u32))
     }
+}
+
+/// Work out who is calling from the process itself, not from what it says.
+async fn identify(State(d): State<Arc<Daemon>>, axum::extract::ConnectInfo(pid): axum::extract::ConnectInfo<PeerPid>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    req.headers_mut().remove(VIA);
+    // Reading needs no identity beyond what the client offers.
+    if req.method() != axum::http::Method::GET {
+        if let Some(pid) = pid.0 {
+            let seen = tokio::task::spawn_blocking(move || crate::presence::see(pid)).await.unwrap_or_default();
+            if let Some(v) = seen.peer.and_then(|p| axum::http::HeaderValue::from_str(&p.header()).ok()) {
+                req.headers_mut().insert(VIA, v);
+            }
+            if let Some((agent, apid)) = seen.agent.filter(|_| !d.ignore_ancestors) {
+                if !req.headers().contains_key("x-wh-session") {
+                    if let (Ok(s), Ok(a)) = (axum::http::HeaderValue::from_str(&format!("pid:{apid}")), axum::http::HeaderValue::from_str(&agent)) {
+                        req.headers_mut().insert("x-wh-session", s);
+                        req.headers_mut().insert("x-wh-agent", a);
+                    }
+                }
+            }
+        }
+    }
+    next.run(req).await
 }
 
 fn user<T>(r: anyhow::Result<T>) -> Result<Json<T>, ApiErr> {
@@ -301,9 +346,7 @@ async fn handoff_note(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<
 }
 
 async fn provider_set(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(name): Path<String>, Json(b): Json<Body>) -> Res<Value> {
-    if caller(&h).session.is_some() {
-        return Err(bad("only the human stores credentials"));
-    }
+    d.human(&caller(&h), &format!("store a credential for {name}"), true).map_err(|e| bad(e.to_string()))?;
     user(d.provider_set(&name, &b.secret).map(|_| json!({"provider": name})))
 }
 
@@ -407,9 +450,7 @@ async fn alert_ack(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<Key
 }
 
 async fn notify_test(State(d): State<Arc<Daemon>>, h: HeaderMap) -> Res<Value> {
-    if caller(&h).session.is_some() {
-        return Err(bad("only the human sends test notifications"));
-    }
+    d.human(&caller(&h), "send a test notification", false).map_err(|e| bad(e.to_string()))?;
     user(d.notify_phone("Wheelhouse test", &format!("A test message from {}.", d.name)).await.map(|sent| serde_json::json!({"sent": sent})))
 }
 

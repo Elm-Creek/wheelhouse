@@ -17,6 +17,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 similar = "3.2.1"
+sysinfo = "0.40.5"
 tokio = { version = "1.54.1", features = ["full"] }
 toml = "1.2.3"
 tracing = "0.1.44"
@@ -26,3 +27,12 @@ wh-core = { version = "0.1.0", path = "../wh-core" }
 wh-eventlog = { version = "0.1.0", path = "../wh-eventlog" }
 wh-sync = { version = "0.1.0", path = "../wh-sync" }
 wh-tasks = { version = "0.1.0", path = "../wh-tasks" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3.2"
+objc2-local-authentication = "0.3.2"
+
+[dev-dependencies]
+wh-client = { path = "../wh-client" }

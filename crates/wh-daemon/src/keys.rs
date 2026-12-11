@@ -794,10 +794,11 @@ impl Daemon {
     /// The value goes straight from the first daemon to the second; the log
     /// records that it happened and nothing more.
     pub async fn key_copy(&self, caller: &Caller, req: &CopyReq) -> Result<()> {
-        if caller.session.is_some() {
-            bail!("only the human copies keys");
-        }
         let (from, to) = (self.machine_id(&req.from)?, self.machine_id(&req.to)?);
+        let names = self.fleet_view()?;
+        let name = |id: &str| names.machines.iter().find(|m| m.id == id).map(|m| m.name.clone()).unwrap_or_else(|| id.chars().take(8).collect());
+        let what = req.id.rsplit('|').next().unwrap_or(&req.id);
+        self.human(caller, &format!("copy the key {what} from {} to {}", name(&from), name(&to)), true)?;
         if from == to {
             bail!("that is the same machine");
         }

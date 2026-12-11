@@ -280,15 +280,12 @@ impl Daemon {
         }
     }
 
-    fn human_only(caller: &Caller, what: &str) -> Result<()> {
-        if caller.session.is_some() {
-            bail!("only the human can {what}");
-        }
-        Ok(())
+    fn human_only(&self, caller: &Caller, what: &str) -> Result<()> {
+        self.human(caller, what, false)
     }
 
     pub fn job_add(&self, caller: &Caller, mut new: NewJob) -> Result<Job> {
-        Self::human_only(caller, "add standing work")?;
+        self.human_only(caller, "add standing work")?;
         if !self.initialized() {
             bail!("this machine is not in a fleet yet");
         }
@@ -329,7 +326,7 @@ impl Daemon {
     }
 
     pub fn job_remove(&self, caller: &Caller, id: &str) -> Result<()> {
-        Self::human_only(caller, "remove standing work")?;
+        self.human_only(caller, "remove standing work")?;
         let j = self.job(id)?;
         self.append(caller.author(), REMOVED, &serde_json::json!({"job": j.id}))?;
         Ok(())
@@ -337,7 +334,7 @@ impl Daemon {
 
     /// "Run now": ask a machine to run a job without waiting for it to be idle or due.
     pub fn job_run(&self, caller: &Caller, id: &str, machine: Option<&str>) -> Result<Job> {
-        Self::human_only(caller, "start a job by hand")?;
+        self.human_only(caller, "start a job by hand")?;
         let j = self.job(id)?;
         let machine = match machine {
             Some(m) => self.machine_id(m)?,

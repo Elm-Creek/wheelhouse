@@ -18,6 +18,8 @@ pub struct Caller {
     pub session: Option<String>,
     pub agent: String,
     pub(crate) daemon: bool,
+    /// The local program that asked, when the request came over the socket.
+    pub(crate) peer: Option<crate::presence::Peer>,
 }
 
 impl Caller {
@@ -26,7 +28,7 @@ impl Caller {
     }
 
     pub fn session(id: &str, agent: &str) -> Self {
-        Self { session: Some(id.to_string()), agent: agent.to_string(), daemon: false }
+        Self { session: Some(id.to_string()), agent: agent.to_string(), daemon: false, peer: None }
     }
 
     pub fn author(&self) -> Author {
@@ -353,9 +355,7 @@ impl Daemon {
     }
 
     pub fn task_delete(&self, caller: &Caller, id: &str) -> Result<()> {
-        if caller.session.is_some() {
-            bail!("only the human deletes tasks");
-        }
+        self.human(caller, &format!("delete task {id}"), false)?;
         let t = self.task(id)?;
         self.append(Author::human(), wh_tasks::DELETED, &serde_json::json!({"task": t.id}))?;
         Ok(())
