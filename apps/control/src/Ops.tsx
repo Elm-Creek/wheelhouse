@@ -381,8 +381,8 @@ export function Alerts() {
 
 const CATEGORIES = ["session", "command", "file", "commit", "task", "handoff", "chat", "job", "alert", "approval", "memory", "fleet"];
 
-export function Timeline({ fleet }: { fleet: Fleet }) {
-  const [f, setF] = useState({ q: "", machine: "", category: "", task: "", repo: "", session: "", hours: "24" });
+export function Timeline({ fleet, q }: { fleet: Fleet; q?: string }) {
+  const [f, setF] = useState({ q: q ?? "", machine: "", category: "", task: "", repo: "", session: "", hours: "24" });
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
   const path = useMemo(() => {
     const p = new URLSearchParams({ limit: "300" });

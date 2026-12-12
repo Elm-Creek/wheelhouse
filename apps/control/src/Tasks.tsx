@@ -436,10 +436,10 @@ async function openTasksWindow() {
   }
 }
 
-export function Tasks({ fleet, solo }: { fleet: Fleet | null; solo?: boolean }) {
+export function Tasks({ fleet, solo, openId }: { fleet: Fleet | null; solo?: boolean; openId?: string }) {
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(openId || null);
   const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState({ repo: "", machine: "", text: "" });
   const [picking, setPicking] = useState(false);

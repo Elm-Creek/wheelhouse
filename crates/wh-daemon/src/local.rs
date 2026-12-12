@@ -27,6 +27,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/network", get(network))
         .route("/v1/settings", get(settings).post(settings_set))
         .route("/v1/reset", post(reset))
+        .route("/v1/search", get(search))
         .route("/v1/sessions/start", post(session_start))
         .route("/v1/sessions/screen", get(session_screen))
         .route("/v1/sessions/stop", post(session_stop))
@@ -149,6 +150,18 @@ async fn discover(State(d): State<Arc<Daemon>>) -> Res<Value> {
 
 async fn budget_set(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<wh_core::api::Budget>) -> Res<wh_core::api::Budget> {
     user(d.budget_set(&caller(&h), &b).map(|_| d.budget()))
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: usize,
+}
+
+async fn search(State(d): State<Arc<Daemon>>, Query(q): Query<SearchQuery>) -> Res<Vec<crate::control::Hit>> {
+    user(d.search(&q.q, q.limit))
 }
 
 async fn reset(State(d): State<Arc<Daemon>>, h: HeaderMap) -> Res<Value> {

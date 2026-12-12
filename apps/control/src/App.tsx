@@ -9,6 +9,7 @@ import { Memory } from "./Memory";
 import { Inbox, useInbox } from "./Inbox";
 import { SessionView, StartSession } from "./Sessions";
 import { Settings } from "./Settings";
+import { Search } from "./Search";
 import { Jobs } from "./Jobs";
 import { Tasks } from "./Tasks";
 import { Alerts, Timeline, Usage, count, total } from "./Ops";
@@ -39,7 +40,7 @@ const GROUPS = [
   { name: "Work", tabs: [["tasks", "Tasks"], ["chat", "Chat"], ["memory", "Memory"], ["jobs", "Queue and schedules"]] },
   { name: "Setup", tabs: [["drift", "Drift"], ["keys", "Keys"], ["previews", "Preview links"], ["settings", "Settings"]] },
 ] as const;
-type Tab = (typeof GROUPS)[number]["tabs"][number][0] | "needs";
+type Tab = (typeof GROUPS)[number]["tabs"][number][0] | "needs" | "search";
 const TABS: readonly string[] = ["needs", ...GROUPS.flatMap((g) => g.tabs.map((t) => t[0]))];
 // A window opened only for the task board.
 const SOLO_TASKS = location.hash === "#tasks-window";
@@ -311,6 +312,9 @@ export function App() {
   const inbox = useInbox(fleet);
   const [chatRoom, setChatRoom] = useState("");
   const [starting, setStarting] = useState(false);
+  // What the search box holds, and what a result asked a page to show.
+  const [query, setQuery] = useState("");
+  const [show, setShow] = useState({ task: "", note: "", timeline: "" });
   // The session whose terminal is open, as "machine/session".
   const [viewing, setViewing] = useState("");
   const [shared, setShared] = useState(0);
@@ -348,7 +352,7 @@ export function App() {
   const joined = machines.length > 0;
   const badge = (id: Tab) => (id === "chat" ? unread : id === "memory" ? proposed : id === "alerts" ? attention : 0);
   const needs = inbox.count;
-  const title = SOLO_TASKS ? "Tasks" : !joined ? "Wheelhouse" : tab === "needs" ? "Needs you" : (GROUPS.flatMap((g) => g.tabs as readonly (readonly [string, string])[]).find((t) => t[0] === tab)?.[1] ?? "");
+  const title = SOLO_TASKS ? "Tasks" : !joined ? "Wheelhouse" : tab === "needs" ? "Needs you" : tab === "search" ? "Search" : (GROUPS.flatMap((g) => g.tabs as readonly (readonly [string, string])[]).find((t) => t[0] === tab)?.[1] ?? "");
 
   return (
     <div className={SOLO_TASKS ? "app solo" : "app"}>
@@ -358,6 +362,17 @@ export function App() {
             <AppIcon app="control" />
             <Wordmark />
           </div>
+          {joined && (
+            <input
+              className="side-search"
+              type="search"
+              aria-label="Search tasks, chat, memory, jobs and the timeline"
+              placeholder="Search everything"
+              value={query}
+              onChange={(e) => (setQuery(e.target.value), setTab("search"))}
+              onFocus={() => query && setTab("search")}
+            />
+          )}
           {joined && (
             <button className="nav-item nav-needs" aria-current={tab === "needs" ? "page" : undefined} onClick={() => setTab("needs")}>
               Needs you
@@ -453,19 +468,31 @@ export function App() {
 
       {fleet && machines.length === 0 && !error && <Join />}
 
-      {machines.length > 0 && tab === "tasks" && <Tasks fleet={fleet} solo={SOLO_TASKS} />}
+      {machines.length > 0 && tab === "search" && (
+        <Search
+          q={query}
+          onOpen={(h) => {
+            if (h.kind === "task") (setShow({ ...show, task: h.id }), setTab("tasks"));
+            else if (h.kind === "chat") (setChatRoom(h.id), setTab("chat"));
+            else if (h.kind === "memory") (setShow({ ...show, note: h.id }), setTab("memory"));
+            else if (h.kind === "job") setTab("jobs");
+            else (setShow({ ...show, timeline: query.trim() }), setTab("timeline"));
+          }}
+        />
+      )}
+      {machines.length > 0 && tab === "tasks" && <Tasks fleet={fleet} solo={SOLO_TASKS} openId={show.task} />}
       {machines.length > 0 && tab === "drift" && <Drift />}
       {machines.length > 0 && tab === "keys" && <Keys />}
       {machines.length > 0 && tab === "previews" && <Previews />}
       {machines.length > 0 && tab === "usage" && <Usage />}
       {machines.length > 0 && tab === "alerts" && <Alerts />}
-      {machines.length > 0 && tab === "timeline" && <Timeline fleet={fleet!} />}
+      {machines.length > 0 && tab === "timeline" && <Timeline fleet={fleet!} q={show.timeline} />}
       {machines.length > 0 && tab === "chat" && <Chat fleet={fleet!} room={chatRoom} />}
       {machines.length > 0 && tab === "needs" && !SOLO_TASKS && <Inbox fleet={fleet!} inbox={inbox} go={(t, room) => (room && setChatRoom(room), setTab(t))} />}
       {fleet?.removed && <Reset name="This machine" removed />}
       {machines.length > 0 && tab === "settings" && <Settings fleet={fleet!} />}
       {machines.length > 0 && tab === "settings" && !fleet?.removed && <Reset name={machines.find((m) => m.is_self)?.name ?? "this machine"} removed={false} />}
-      {machines.length > 0 && tab === "memory" && <Memory fleet={fleet!} />}
+      {machines.length > 0 && tab === "memory" && <Memory fleet={fleet!} find={show.note} />}
       {machines.length > 0 && tab === "jobs" && <Jobs fleet={fleet!} />}
 
       {machines.length > 0 && tab === "fleet" && (

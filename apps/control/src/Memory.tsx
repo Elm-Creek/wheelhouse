@@ -59,14 +59,14 @@ function Scope({ draft, set, fleet, repos }: { draft: Draft; set: (d: Draft) => 
   );
 }
 
-export function Memory({ fleet }: { fleet: Fleet }) {
+export function Memory({ fleet, find: asked }: { fleet: Fleet; find?: string }) {
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [error, setError] = useState("");
   const [fail, setFail] = useState("");
   const [draft, setDraft] = useState<Draft>(EMPTY);
   // The note being reworded, and its new words and scope.
   const [editing, setEditing] = useState<{ id: string; draft: Draft } | null>(null);
-  const [find, setFind] = useState("");
+  const [find, setFind] = useState(asked ?? "");
   const [gone, setGone] = useState<Note | null>(null);
   // Which notes the list shows: "" for all, or one place a note applies to.
   const [only, setOnly] = useState("");

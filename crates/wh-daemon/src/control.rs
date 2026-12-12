@@ -224,3 +224,61 @@ impl Daemon {
         Ok(())
     }
 }
+
+/// One thing a search found.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Hit {
+    /// "task", "chat", "memory", "job" or "timeline".
+    pub kind: String,
+    /// What to open: a task id, a chat room, a note id, a job id; empty for a timeline line.
+    pub id: String,
+    pub title: String,
+    /// The part of the text around the first word found.
+    pub text: String,
+    pub ts_ms: u64,
+}
+
+/// The text around the first place any of `words` appears, on one line.
+fn excerpt(text: &str, words: &[String]) -> String {
+    let flat: Vec<char> = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
+    let low: String = flat.iter().flat_map(|c| c.to_lowercase().next()).collect();
+    let low: Vec<char> = low.chars().collect();
+    let at = words.iter().filter_map(|w| { let w: Vec<char> = w.chars().collect(); low.windows(w.len().max(1)).position(|x| x == w.as_slice()) }).min().unwrap_or(0);
+    let from = at.saturating_sub(60);
+    let to = (at + 140).min(flat.len());
+    format!("{}{}{}", if from > 0 { "…" } else { "" }, flat[from..to].iter().collect::<String>(), if to < flat.len() { "…" } else { "" })
+}
+
+impl Daemon {
+    /// Look for every word of `q` in tasks, chat, shared memory, jobs and the timeline.
+    /// Newest first within each kind; at most `per` of each.
+    pub fn search(&self, q: &str, per: usize) -> Result<Vec<Hit>> {
+        let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
+        if words.is_empty() {
+            return Ok(vec![]);
+        }
+        let per = if per == 0 { 20 } else { per.min(100) };
+        let has = |hay: &str| { let h = hay.to_lowercase(); words.iter().all(|w| h.contains(w.as_str())) };
+        let mut out = Vec::new();
+        let mut take = |mut hits: Vec<Hit>| {
+            hits.sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms));
+            hits.truncate(per);
+            out.extend(hits);
+        };
+
+        take(self.board()?.tasks.values().filter_map(|t| {
+            let all = format!("{} {} {} {} {} {}", t.id, t.title, t.description, t.summary, t.repo, t.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>().join(" "));
+            has(&all).then(|| Hit { kind: "task".into(), id: t.id.clone(), title: format!("{} · {}", t.title, t.status.replace('_', " ")), text: excerpt(&format!("{} {} {}", t.description, t.summary, t.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>().join(" ")), &words), ts_ms: t.updated_ms })
+        }).collect());
+
+        let rooms: std::collections::HashMap<String, String> = self.chat_rooms()?.into_iter().map(|r| (r.id, r.name)).collect();
+        take(self.chat_all()?.into_iter().filter(|m| has(&m.body)).map(|m| Hit { kind: "chat".into(), title: format!("{} in {}", if m.from_kind == "human" { "You".to_string() } else if m.from_agent.is_empty() { m.from_kind.clone() } else { format!("{} on {}", m.from_agent, m.from_machine_name) }, rooms.get(&m.room).cloned().unwrap_or_else(|| m.room.clone())), id: m.room, text: excerpt(&m.body, &words), ts_ms: wh_core::clock::id_ms(&m.id).unwrap_or(0) }).collect());
+
+        take(self.memories()?.into_iter().filter(|m| matches!(m.status.as_str(), "approved" | "held") && has(&format!("{} {} {} {}", m.id, m.text, m.repo, m.machine_name))).map(|m| Hit { kind: "memory".into(), title: format!("{} · {}", m.id, if m.status == "held" { "waiting for review" } else { "shared" }), id: m.id, text: excerpt(&m.text, &words), ts_ms: m.created_ms }).collect());
+
+        take(self.jobs()?.into_iter().filter(|j| has(&format!("{} {} {} {}", j.id, j.name, j.instructions, j.repo))).map(|j| Hit { kind: "job".into(), title: j.name.clone(), id: j.id, text: excerpt(&j.instructions, &words), ts_ms: j.created_ms }).collect());
+
+        take(self.audit(&crate::audit::Query { q: q.to_string(), limit: per, ..Default::default() })?.into_iter().map(|a| Hit { kind: "timeline".into(), id: String::new(), title: format!("{} on {}", if a.by == "human" { "You" } else { a.by.as_str() }, a.machine_name), text: excerpt(&a.text, &words), ts_ms: a.ts_ms }).collect());
+        Ok(out)
+    }
+}

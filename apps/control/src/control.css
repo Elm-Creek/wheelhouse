@@ -860,3 +860,46 @@ pre.screen {
   color: var(--wh-wait-text);
   font-size: 13px;
 }
+
+/* ---- search ---- */
+.side-search {
+  width: 100%;
+  min-height: 38px;
+  margin-bottom: 8px;
+}
+.search-results {
+  display: grid;
+  gap: 16px;
+  max-width: 980px;
+}
+.search-results ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.search-results li + li {
+  border-top: 1px solid var(--wh-line);
+}
+button.search-hit {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 8px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--wh-text);
+}
+button.search-hit:hover {
+  background: var(--wh-surface-hover);
+}
+.hit-title {
+  font-weight: 600;
+}
+.hit-text {
+  color: var(--wh-text-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

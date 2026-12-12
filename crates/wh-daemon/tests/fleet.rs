@@ -1504,3 +1504,26 @@ async fn a_memory_can_end_is_counted_when_used_and_is_flagged_when_another_cover
     assert!(!back.expired && back.expires.is_empty());
     stop(vec![a]).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_search_finds_tasks_chat_memory_jobs_and_the_timeline() {
+    let a = node("a").await;
+    a.d().init_fleet("test").unwrap();
+    let h = Caller::human();
+    let mut t = new_task("Rotate the Postgres password");
+    t.fields.description = Some("The staging database still uses the old one.".into());
+    let t = a.d().task_create(&h, t).await.unwrap();
+    a.d().chat_post(&h, wh_daemon::chat::Post { room: Some("fleet".into()), to: vec![], body: "Who restarted postgres on staging last night?".into() }).unwrap();
+    let m = a.d().memory_propose(&h, note("Postgres runs in a container named pg on every machine.")).unwrap();
+    let j = a.d().job_add(&h, wh_daemon::jobs::NewJob { instructions: "Check postgres backups are fresh.".into(), ..idle_job(1000) }).unwrap();
+    let hits = a.d().search("POSTGRES", 0).unwrap();
+    let of = |k: &str| hits.iter().filter(|x| x.kind == k).map(|x| x.id.clone()).collect::<Vec<_>>();
+    assert_eq!((of("task"), of("chat"), of("memory"), of("job")), (vec![t.id.clone()], vec!["fleet".to_string()], vec![m.id], vec![j.id]));
+    assert!(!of("timeline").is_empty(), "the timeline records the task being made");
+    // Every word must be there.
+    let both = a.d().search("postgres staging", 0).unwrap();
+    assert_eq!(both.iter().filter(|x| x.kind != "timeline").map(|x| x.kind.as_str()).collect::<Vec<_>>(), vec!["task", "chat"]);
+    assert!(both[0].text.contains("staging database"));
+    assert!(a.d().search("  ", 0).unwrap().is_empty() && a.d().search("zebra", 0).unwrap().is_empty());
+    stop(vec![a]).await;
+}
