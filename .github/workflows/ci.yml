@@ -37,7 +37,9 @@ jobs:
       - name: Test
         env:
           WH_TEST_PATIENCE: 6
-        run: cargo test --locked
+        # Two at a time: each fleet test runs three daemons on two-second
+        # leases, and more than that starves them on a shared runner.
+        run: cargo test --locked -- --test-threads=2
       - name: The installer script is valid shell
         run: sh -n scripts/get.sh && sh -n scripts/install.sh && sh -n scripts/sign.sh
 
