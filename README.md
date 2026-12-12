@@ -1,19 +1,19 @@
 # Wheelhouse
 
 Coordinates coding agents across several machines. One desktop app,
-Wheelhouse Control, holds the distributed task board and the fleet dashboard
+the Wheelhouse app, holds the distributed task board and the fleet dashboard
 and operations. The task board is a tab of it and can be opened in a window
 of its own; it may become a separate app again later.
 
 This repository is at milestone 6.
 
 1. The daemon, pairing, sync, metrics, the session list from Rex, the
-   `wheelhouse` CLI with its terminal dashboard, and Wheelhouse Control.
+   `wheelhouse` CLI with its terminal dashboard, and the Wheelhouse desktop app.
 2. The task board (tasks, claims with leases, links to outside tickets), the
    agent tools over MCP, the Tasks tab, and "Send to" handoff of a session
    and its uncommitted work to another machine.
 3. Chat between agents and the human, the idle queue, and per-machine
-   schedules, each with a screen in Wheelhouse Control.
+   schedules, each with a screen in the app.
 
 ## Layout
 
@@ -28,7 +28,7 @@ This repository is at milestone 6.
 | `crates/wh-tasks` | Task state, computed from the task entries in the log |
 | `crates/wh-cli` | `wheelhouse` (alias `wh`), including `wheelhouse mcp`, the agent tools |
 | `crates/wh-desktop` | The call the desktop shell uses to reach the daemon |
-| `apps/control` | Wheelhouse Control: Tauri shell and React interface |
+| `apps/control` | The Wheelhouse desktop app: Tauri shell and React interface |
 | `apps/shared` | Theme, types and daemon access for the interface |
 
 ## Install on a machine
@@ -42,14 +42,20 @@ wheelhouse dash               # live dashboard in the terminal
 ```
 
 Which machines are in the fleet is expected to change. `wheelhouse network`
-(and the Machines tab of Wheelhouse Control) lists your own computers on the
+(and the Machines page of the app) lists your own computers on the
 Tailscale network and where each stands: in this fleet, running Wheelhouse
 and ready to be added, in another fleet, without Wheelhouse, or off. Only
 computers signed in to Tailscale as you are listed. Finding a machine admits
 nothing: it still joins with a one-time code, which the Machines tab makes
-with "Add to this fleet" and the new machine's Control app takes in its
+with "Add to this fleet" and the new machine's app takes in its
 first screen. `wheelhouse remove <machine>` or "Remove from fleet…" takes
 one out; a removed machine cannot rejoin yet.
+
+The app has a sidebar with three groups (Fleet, Work, Setup) and a Dark /
+Light switch at its foot; the colours are the tokens in
+`apps/shared/theme.css`. A machine can be given a picture from its card on
+the Machines page: the image is cropped square, shrunk to 256 pixels and
+kept in the log, so every machine shows it. Only you can set one.
 
 Upgrading: run `scripts/install.sh` again. On macOS the new daemon is a
 different program as far as the keychain is concerned, so it waits until you
@@ -214,7 +220,7 @@ masked before a command is recorded.
 into three tiers. Tier 1 (routine, inside the repository) can be allowed
 once or for the rest of the task. Tier 2 (outside the repository or on the
 network) and tier 3 (irreversible or sensitive, exact command shown) are
-answered one at a time, and no saved rule covers them. Answer in Control's
+answered one at a time, and no saved rule covers them. Answer in the app's
 Alerts tab or with `wheelhouse approve <id>` / `wheelhouse deny <id>`; the
 session's own machine presses the key. Only the human can answer.
 
@@ -276,10 +282,10 @@ daemon does not take a caller's word for who it is.
 - For any other caller it has macOS ask the person at the machine: Touch ID,
   Apple Watch or the login password, in a system dialog that names the
   action and the program asking. From the command line that is once per
-  action. Wheelhouse Control is asked once each time it is opened, and then
+  action. The Wheelhouse app is asked once each time it is opened, and then
   acts for you until it is closed.
 - Copying a key, a public link, pairing or removing a machine, and storing
-  a credential ask every time, also from Control.
+  a credential ask every time, also from the app.
 - Three refusals stop further questions for ten minutes.
 
 A machine with no screen in use can have its questions asked on the machine
@@ -309,7 +315,7 @@ machine. A note applies everywhere, to one repository, or to one machine.
   a review queue and no agent is shown it. One session may have ten notes
   waiting. A note is at most 600 characters and passes through the same
   masking of secrets as the event log.
-- **Reviewing.** The Memory tab of Control, or `wheelhouse memory queue`,
+- **Reviewing.** The Memory page of the app, or `wheelhouse memory queue`,
   shows what is waiting. You approve it, change its words and approve it, or
   reject it. Only the human can, and the daemon asks you to confirm that it
   is you. A note you add yourself is shared at once.

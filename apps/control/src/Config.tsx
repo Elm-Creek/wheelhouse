@@ -38,6 +38,8 @@ function Done({ text, onClose }: { text: string; onClose: () => void }) {
   ) : null;
 }
 
+// What the filter calls each kind, where one item's label would read oddly for many.
+const KIND_PLURAL: Record<string, string> = { skill: "Skills", hook: "Hooks", command: "Commands", subagent: "Subagents", mcp: "MCP servers", settings: "Settings", instructions: "Instructions" };
 const KIND_LABEL: Record<string, string> = { skill: "Skill", hook: "Hook", command: "Command", subagent: "Subagent", mcp: "MCP server", settings: "Settings", instructions: "Instructions" };
 
 /** Letters for distinct versions: machines showing the same letter hold the same content. */
@@ -114,6 +116,8 @@ function DiffView({ row, view, onClose }: { row: DriftRow; view: DriftView; onCl
 export function Drift() {
   const { data, error, reload } = usePoll<DriftView>("/v1/drift", 4000);
   const [all, setAll] = useState(false);
+  // Which kind of item the table shows: "" for every kind.
+  const [kind, setKind] = useState("");
   const [open, setOpen] = useState("");
   const [confirm, setConfirm] = useState<{ key: string; from: string } | null>(null);
   const [fail, setFail] = useState("");
@@ -138,7 +142,10 @@ export function Drift() {
         }),
       `Copied ${name(from)}'s version to the other machines. What it replaced is kept on each machine.`,
     );
-  const rows = data.rows.filter((r) => all || r.status !== "same" || r.in_profile || r.conflict);
+  const listed = data.rows.filter((r) => all || r.status !== "same" || r.in_profile || r.conflict);
+  const kinds = Object.keys(KIND_PLURAL).filter((k) => data.rows.some((r) => r.kind === k)).concat([...new Set(data.rows.map((r) => r.kind))].filter((k) => !(k in KIND_PLURAL)));
+  const only = kinds.includes(kind) ? kind : "";
+  const rows = listed.filter((r) => !only || r.kind === only);
   const differing = data.rows.filter((r) => r.status !== "same").length;
   return (
     <>
@@ -152,6 +159,16 @@ export function Drift() {
         <label className="check">
           <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Also show items that match
         </label>
+      </div>
+      <div className="chips" role="group" aria-label="Show only">
+        <button aria-pressed={only === ""} onClick={() => setKind("")}>
+          All <span className="muted">{listed.length}</span>
+        </button>
+        {kinds.map((k) => (
+          <button key={k} aria-pressed={only === k} onClick={() => setKind(k)}>
+            {KIND_PLURAL[k] ?? k} <span className="muted">{listed.filter((r) => r.kind === k).length}</span>
+          </button>
+        ))}
       </div>
       {data.machines.some((m) => !m.reported) && <p className="muted">Not reported yet: {data.machines.filter((m) => !m.reported).map((m) => m.name).join(", ")}.</p>}
       <div className="table-wrap card">

@@ -1305,3 +1305,27 @@ async fn the_network_view_sorts_this_persons_computers_by_where_they_stand() {
     assert!(v.missing.is_empty());
     stop(vec![batman, alfred, robin, other, guest]).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machines_picture_is_the_humans_to_set_and_reaches_every_machine() {
+    let (batman, alfred, robin) = fleet().await;
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let pic = |n: &Node, of: &str| n.d().fleet_view().unwrap().machines.iter().find(|m| m.name == of).unwrap().picture.clone();
+    assert_eq!(pic(&batman, "robin"), "");
+    assert!(batman.d().picture_set(&agent_on(&batman, "block:x#1", "/tmp"), "robin", png).is_err(), "an agent cannot change a picture");
+    assert!(batman.d().picture_set(&Caller::human(), "robin", "data:image/svg+xml;base64,PHN2Zy8+").is_err(), "SVG can carry script");
+    assert!(batman.d().picture_set(&Caller::human(), "robin", &format!("data:image/png;base64,{}", "A".repeat(200_000))).is_err());
+    assert!(batman.d().picture_set(&Caller::human(), "nobody", png).is_err());
+    batman.d().picture_set(&Caller::human(), "robin", png).unwrap();
+    until("the picture to reach alfred and robin", Duration::from_secs(5), || !pic(&alfred, "robin").is_empty() && !pic(&robin, "robin").is_empty()).await;
+    let rev = pic(&alfred, "robin");
+    let robin_id = robin.d().id.clone();
+    assert_eq!(alfred.d().pictures().unwrap()[&robin_id].1, png);
+    assert_eq!(pic(&alfred, "batman"), "");
+    // A new picture has a new name, so a screen knows to fetch it again.
+    alfred.d().picture_set(&Caller::human(), "robin", png).unwrap();
+    until("the new picture to reach batman", Duration::from_secs(5), || ![String::new(), rev.clone()].contains(&pic(&batman, "robin"))).await;
+    alfred.d().picture_set(&Caller::human(), "robin", "").unwrap();
+    until("the picture to be gone everywhere", Duration::from_secs(5), || pic(&batman, "robin").is_empty() && pic(&robin, "robin").is_empty()).await;
+    stop(vec![batman, alfred, robin]).await;
+}

@@ -12,7 +12,7 @@
 //!    the action, so a program cannot answer it and a person can see what is
 //!    being asked.
 //!
-//! The Control app is asked once per run, since a window is clicked by a
+//! The desktop app is asked once per run, since a window is clicked by a
 //! person; the most sensitive actions ask every time, wherever they come from.
 
 use crate::tasks::Caller;
@@ -188,7 +188,7 @@ pub(crate) fn system() -> std::sync::Arc<dyn Presence> {
 
 #[derive(Default)]
 pub(crate) struct State {
-    /// Runs of the Control app a person has confirmed.
+    /// Runs of the desktop app a person has confirmed.
     unlocked: HashSet<Peer>,
     /// Recent refusals, to stop a program from asking over and over.
     refused: Vec<Instant>,
@@ -200,7 +200,7 @@ const QUIET: Duration = Duration::from_secs(600);
 impl Daemon {
     /// Only the human may do `what`. Refuses an agent session, and otherwise
     /// has the system confirm that a person is asking. `sensitive` actions
-    /// are confirmed every time; others once per run of the Control app.
+    /// are confirmed every time; others once per run of the desktop app.
     ///
     /// `what` finishes "only the human can …" and "wheelhoused is trying to …".
     pub(crate) fn human(&self, caller: &Caller, what: &str, sensitive: bool) -> Result<()> {
@@ -227,7 +227,7 @@ impl Daemon {
                     bail!("not confirmed: the question was refused {REFUSALS} times, so it is not asked again for ten minutes");
                 }
             }
-            let reason = if app { format!("let Wheelhouse Control act for you until it is closed. It asks to {what}") } else { format!("{what}, asked by {}", peer.name) };
+            let reason = if app { format!("let the Wheelhouse app act for you until it is closed. It asks to {what}") } else { format!("{what}, asked by {}", peer.name) };
             let ok = self.ask(&reason)?;
             let mut st = self.presence_state.lock().unwrap();
             if !ok {

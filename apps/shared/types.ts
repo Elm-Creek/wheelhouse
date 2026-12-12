@@ -22,6 +22,7 @@ export type MachineStatus = "online" | "degraded" | "offline";
 export type SessionState = "working" | "waiting" | "idle" | "done" | "failed";
 
 export interface Machine {
+  picture: string;
   id: string;
   name: string;
   is_self: boolean;

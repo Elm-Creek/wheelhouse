@@ -10,7 +10,7 @@ function about(m: Note): string {
 }
 
 function from(m: Note, now: number): string {
-  const who = m.from_kind === "human" ? "You" : `${m.from_agent || "An agent"} on ${m.from_machine_name}`;
+  const who = m.from_kind === "human" ? "you" : `${m.from_agent || "an agent"} on ${m.from_machine_name}`;
   return `${who}, ${ago(now - m.created_ms)} ago${m.task ? ` · task ${m.task}` : ""}`;
 }
 
@@ -66,6 +66,8 @@ export function Memory({ fleet }: { fleet: Fleet }) {
   const [editing, setEditing] = useState<{ id: string; draft: Draft } | null>(null);
   const [find, setFind] = useState("");
   const [gone, setGone] = useState<Note | null>(null);
+  // Which notes the list shows: "" for all, or one place a note applies to.
+  const [only, setOnly] = useState("");
   const now = Date.now();
 
   const reload = useCallback(() => {
@@ -88,8 +90,10 @@ export function Memory({ fleet }: { fleet: Fleet }) {
 
   const held = (notes ?? []).filter((m) => m.status === "held");
   const words = find.toLowerCase().split(/\s+/).filter(Boolean);
-  const shared = (notes ?? [])
-    .filter((m) => m.status === "approved")
+  const approved = (notes ?? []).filter((m) => m.status === "approved");
+  const places = [...new Set(approved.map(about))].sort((a, b) => (a === "Everywhere" ? -1 : b === "Everywhere" ? 1 : a.localeCompare(b)));
+  const shared = approved
+    .filter((m) => !only || !places.includes(only) || about(m) === only)
     .filter((m) => words.every((w) => `${m.text} ${m.repo} ${m.machine_name}`.toLowerCase().includes(w)))
     .reverse();
   const repos = [...new Set([...fleet.sessions.map((s) => s.repo), ...(notes ?? []).map((m) => m.repo)].filter(Boolean))].sort();
@@ -109,7 +113,7 @@ export function Memory({ fleet }: { fleet: Fleet }) {
         </label>
         <Scope draft={editing.draft} set={(d) => setEditing({ id: m.id, draft: d })} fleet={fleet} repos={repos} />
         <button type="submit">{save}</button>
-        <button type="button" className="quiet" onClick={() => setEditing(null)}>
+        <button type="button" onClick={() => setEditing(null)}>
           Cancel
         </button>
       </form>
@@ -127,102 +131,127 @@ export function Memory({ fleet }: { fleet: Fleet }) {
           <span aria-hidden="true">✕</span> {fail}
         </p>
       )}
-
-      <section aria-label="Waiting for your review">
-        <h2>Waiting for your review{held.length > 0 && ` (${held.length})`}</h2>
-        <p className="muted">Agents proposed these. No agent is shown one until you approve it. Read them as you would a stranger's suggestion.</p>
-        {held.map((m) => (
-          <article className="card memory is-held" key={m.id}>
-            <header>
-              <span className="status state-waiting">
-                <span aria-hidden="true">!</span> {about(m)}
-              </span>
-              <span className="muted">
-                {from(m, now)} · {m.id}
-              </span>
-            </header>
-            <p className="memory-text">{m.text}</p>
-            {editor(m, "Approve with these words", (d) =>
-              act(
-                `approve ${m.id}`,
-                post(`/v1/memory/${m.id}/edit`, body(d)).then(() => post(`/v1/memory/${m.id}/approve`, {})),
-              ),
-            )}
-            {editing?.id !== m.id && (
-              <p className="actions">
-                <button onClick={() => act(`approve ${m.id}`, post(`/v1/memory/${m.id}/approve`, {}))}>Approve</button>
-                <button onClick={() => setEditing({ id: m.id, draft: draftOf(m) })}>Change, then approve</button>
-                <button onClick={() => act(`reject ${m.id}`, post(`/v1/memory/${m.id}/reject`, {}))}>Reject</button>
-              </p>
-            )}
-          </article>
-        ))}
-        {notes && held.length === 0 && <p className="empty">Nothing is waiting.</p>}
-      </section>
-
-      <section aria-label="Add a note">
-        <h2>Add a note</h2>
-        <form
-          className="filters memory-form card"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!draft.text.trim()) return;
-            act("add the note", post("/v1/memory", body(draft)).then(() => setDraft(EMPTY)));
-          }}
-        >
-          <label className="grow">
-            One fact or rule every later session should know
-            <textarea value={draft.text} maxLength={600} rows={2} onChange={(e) => setDraft({ ...draft, text: e.target.value })} placeholder="Commit locally; never push without asking." />
-          </label>
-          <Scope draft={draft} set={setDraft} fleet={fleet} repos={repos} />
-          <button type="submit" disabled={!draft.text.trim()}>
-            Add
-          </button>
-        </form>
-      </section>
-
-      <section aria-label="Shared with every agent">
-        <h2>Shared with every agent{notes && ` (${(notes ?? []).filter((m) => m.status === "approved").length})`}</h2>
-        <form className="filters" onSubmit={(e) => e.preventDefault()}>
-          <label>
-            Find
-            <input type="search" value={find} onChange={(e) => setFind(e.target.value)} />
-          </label>
-        </form>
-        {shared.map((m) => (
-          <article className="card memory" key={m.id}>
-            <header>
-              <span className="status state-done">
-                <span aria-hidden="true">✓</span> {about(m)}
-              </span>
-              <span className="muted">
-                {from(m, now)}
-                {m.edited && " · words changed by you"} · {m.id}
-              </span>
-            </header>
-            <p className="memory-text">{m.text}</p>
-            {editor(m, "Save", (d) => act(`change ${m.id}`, post(`/v1/memory/${m.id}/edit`, body(d))))}
-            {gone?.id === m.id && (
-              <p className="actions" role="alertdialog" aria-label="Delete this note">
-                Delete this note from every machine?
-                <button onClick={() => act(`delete ${m.id}`, daemon("DELETE", `/v1/memory/${m.id}`))}>Yes</button>
-                <button onClick={() => setGone(null)}>No</button>
-              </p>
-            )}
-            {editing?.id !== m.id && gone?.id !== m.id && (
-              <p className="actions">
-                <button className="quiet" onClick={() => setEditing({ id: m.id, draft: draftOf(m) })}>
-                  Change
+      <div className="memory-page">
+        <div className="memory-side">
+          <section className="card memory-add" aria-labelledby="memory-add">
+            <h2 id="memory-add">Add a note</h2>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!draft.text.trim()) return;
+                act("add the note", post("/v1/memory", body(draft)).then(() => setDraft(EMPTY)));
+              }}
+            >
+              <label>
+                One fact or rule every later session should know
+                <textarea value={draft.text} maxLength={600} rows={3} onChange={(e) => setDraft({ ...draft, text: e.target.value })} placeholder="Commit locally; never push without asking." />
+              </label>
+              <div className="memory-row">
+                <Scope draft={draft} set={setDraft} fleet={fleet} repos={repos} />
+                <button type="submit" disabled={!draft.text.trim()}>
+                  Add note
                 </button>
-                <button className="quiet" onClick={() => setGone(m)}>
-                  Delete
+              </div>
+            </form>
+          </section>
+
+          <section className={held.length ? "memory-review" : "memory-review is-empty"} aria-labelledby="memory-review">
+            <h2 id="memory-review">Waiting for your review{held.length > 0 && <span className="pill">{held.length}</span>}</h2>
+            {notes && held.length === 0 && <p>Nothing is waiting.</p>}
+            <p className="muted small">Agents propose notes here. No agent is shown one until you approve it. Read them as you would a stranger's suggestion.</p>
+            {held.map((m) => (
+              <article className="card note is-held" key={m.id}>
+                <div className="note-head">
+                  <span className="status state-waiting">
+                    <span aria-hidden="true">!</span> To review
+                  </span>
+                  <span className="chip">{about(m)}</span>
+                  <span className="muted id">{m.id}</span>
+                </div>
+                <p className="note-text">{m.text}</p>
+                <p className="muted small">Proposed by {from(m, now)}</p>
+                {editor(m, "Approve with these words", (d) =>
+                  act(
+                    `approve ${m.id}`,
+                    post(`/v1/memory/${m.id}/edit`, body(d)).then(() => post(`/v1/memory/${m.id}/approve`, {})),
+                  ),
+                )}
+                {editing?.id !== m.id && (
+                  <div className="actions">
+                    <button className="primary" onClick={() => act(`approve ${m.id}`, post(`/v1/memory/${m.id}/approve`, {}))}>
+                      Approve
+                    </button>
+                    <button onClick={() => setEditing({ id: m.id, draft: draftOf(m) })}>Change, then approve</button>
+                    <button className="danger" onClick={() => act(`reject ${m.id}`, post(`/v1/memory/${m.id}/reject`, {}))}>
+                      Reject
+                    </button>
+                  </div>
+                )}
+              </article>
+            ))}
+          </section>
+        </div>
+
+        <section className="memory-shared" aria-labelledby="memory-shared">
+          <div className="memory-shared-head">
+            <h2 id="memory-shared">Shared with every agent</h2>
+            <span className="pill">{approved.length}</span>
+            <label className="find">
+              Find
+              <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="nvm, push, PATH" />
+            </label>
+          </div>
+          {places.length > 1 && (
+            <div className="chips" role="group" aria-label="Show notes that apply to">
+              <button aria-pressed={!only || !places.includes(only)} onClick={() => setOnly("")}>
+                All
+              </button>
+              {places.map((p) => (
+                <button key={p} aria-pressed={only === p} onClick={() => setOnly(p)}>
+                  {p}
                 </button>
-              </p>
-            )}
-          </article>
-        ))}
-        {notes && shared.length === 0 && <p className="empty">{find ? "No note matches." : "No notes yet. Add one above, or approve one an agent proposes."}</p>}
-      </section>
+              ))}
+            </div>
+          )}
+          {shared.map((m) => (
+            <article className="card note" key={m.id}>
+              <div className="note-head">
+                <span className="status state-done">
+                  <span aria-hidden="true">✓</span> Approved
+                </span>
+                <span className="chip">{about(m)}</span>
+                <span className="muted id">{m.id}</span>
+              </div>
+              <p className="note-text">{m.text}</p>
+              {editor(m, "Save", (d) => act(`change ${m.id}`, post(`/v1/memory/${m.id}/edit`, body(d))))}
+              {gone?.id === m.id && (
+                <div className="actions" role="alertdialog" aria-label="Delete this note">
+                  <span>Delete this note from every machine?</span>
+                  <button className="danger" onClick={() => act(`delete ${m.id}`, daemon("DELETE", `/v1/memory/${m.id}`))}>
+                    Yes, delete
+                  </button>
+                  <button onClick={() => setGone(null)}>No</button>
+                </div>
+              )}
+              {editing?.id !== m.id && gone?.id !== m.id && (
+                <div className="note-foot">
+                  <span className="muted small">
+                    {m.from_kind === "human" ? "Added by" : "Proposed by"} {from(m, now)}
+                    {m.edited && " · words changed by you"}
+                  </span>
+                  <div className="actions">
+                    <button onClick={() => setEditing({ id: m.id, draft: draftOf(m) })}>Change</button>
+                    <button className="danger" onClick={() => setGone(m)}>
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              )}
+            </article>
+          ))}
+          {notes && shared.length === 0 && <p className="empty">{find || only ? "No note matches." : "No notes yet. Add one, or approve one an agent proposes."}</p>}
+        </section>
+      </div>
     </>
   );
 }

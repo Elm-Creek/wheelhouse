@@ -45,6 +45,7 @@ pub(crate) fn fleet(d: &Daemon) -> Result<FleetView> {
     let vector = d.store.vector()?;
     let board = d.board()?;
     let t = &d.cfg.timing;
+    let pictures = d.pictures()?;
     let mut machines = Vec::new();
     let mut sessions = Vec::new();
     for id in members.by_arrival() {
@@ -91,6 +92,7 @@ pub(crate) fn fleet(d: &Daemon) -> Result<FleetView> {
         }
         let hb = hb.unwrap_or_default();
         machines.push(MachineView {
+            picture: pictures.get(id).map(|(rev, _)| rev.clone()).unwrap_or_default(),
             id: id.clone(),
             name,
             is_self,

@@ -103,6 +103,10 @@ pub struct SessionView {
 pub struct MachineView {
     pub id: String,
     pub name: String,
+    /// Names the picture the human gave this machine, and changes when the
+    /// picture does. Empty when it has none. The picture itself is fetched apart.
+    #[serde(default)]
+    pub picture: String,
     pub is_self: bool,
     /// "online", "degraded", or "offline".
     pub status: String,

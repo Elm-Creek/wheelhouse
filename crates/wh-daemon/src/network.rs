@@ -137,3 +137,49 @@ impl Daemon {
         Ok(serde_json::json!({"removed": target.name, "id": target.id, "final_seq": final_seq}))
     }
 }
+
+/// A picture is kept in the log, so it is small: a few hundred pixels across.
+pub const PICTURE_MAX: usize = 160_000;
+
+impl Daemon {
+    /// The picture the human gave each machine: what names it, and the image
+    /// as a data URL. Only the human's own choices count.
+    pub fn pictures(&self) -> anyhow::Result<std::collections::HashMap<String, (String, String)>> {
+        let mut out = std::collections::HashMap::new();
+        for ev in self.store.events_by_kind("picture.set")? {
+            if ev.author.kind != "human" {
+                continue;
+            }
+            let Ok(p) = ev.payload_as::<serde_json::Value>() else { continue };
+            let (Some(machine), Some(image)) = (p["machine"].as_str(), p["image"].as_str()) else { continue };
+            if image.is_empty() {
+                out.remove(machine);
+            } else {
+                out.insert(machine.to_string(), (ev.id.clone(), image.to_string()));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Give a machine a picture, or take it away with an empty one.
+    pub fn picture_set(&self, caller: &crate::tasks::Caller, machine: &str, image: &str) -> anyhow::Result<()> {
+        use anyhow::bail;
+        use base64::Engine;
+        self.human(caller, "change a machine's picture", false)?;
+        let id = self.machine_id(machine)?;
+        if !image.is_empty() {
+            // Formats a browser draws without running anything; not SVG.
+            let Some(data) = ["data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,"].iter().find_map(|p| image.strip_prefix(p)) else {
+                bail!("a picture must be a JPEG, PNG or WebP image");
+            };
+            if image.len() > PICTURE_MAX {
+                bail!("the picture is too large; it is kept on every machine, so it must be under {} KB", PICTURE_MAX * 3 / 4 / 1000);
+            }
+            if base64::engine::general_purpose::STANDARD.decode(data).is_err() {
+                bail!("the picture is damaged");
+            }
+        }
+        self.append(wh_core::Author::human(), "picture.set", &serde_json::json!({"machine": id, "image": image}))?;
+        Ok(())
+    }
+}

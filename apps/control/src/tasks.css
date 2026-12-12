@@ -40,8 +40,8 @@
 }
 
 .column {
-  background: var(--navy-raised, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--navy-line);
+  background: var(--wh-surface, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--wh-line);
   border-radius: 8px;
   padding: 10px;
   min-height: 160px;
@@ -56,7 +56,7 @@
 }
 
 .count {
-  color: var(--fog);
+  color: var(--wh-text-3);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
@@ -73,22 +73,22 @@
   text-align: left;
   white-space: normal;
   padding: 9px 10px;
-  border: 1px solid var(--navy-line);
-  border-left: 3px solid var(--fog);
+  border: 1px solid var(--wh-line);
+  border-left: 3px solid var(--wh-text-3);
   border-radius: 6px;
   font-size: 13px;
 }
 
 .task-card.p0 {
-  border-left-color: var(--red);
+  border-left-color: var(--wh-danger-text);
 }
 
 .task-card.p1 {
-  border-left-color: var(--brass);
+  border-left-color: var(--wh-brass);
 }
 
 .task-card.p3 {
-  border-left-color: var(--navy-line);
+  border-left-color: var(--wh-line);
 }
 
 .task-title {
@@ -100,14 +100,14 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
-  color: var(--fog);
+  color: var(--wh-text-3);
   font-size: 11px;
 }
 
 .task-id {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 11px;
-  color: var(--fog);
+  color: var(--wh-text-3);
 }
 
 .task-owner,
@@ -116,39 +116,39 @@
 }
 
 .task-link {
-  color: var(--fog);
+  color: var(--wh-text-3);
 }
 
 .task-warn {
-  color: var(--amber);
+  color: var(--wh-wait-label);
   font-size: 12px;
   font-weight: 600;
 }
 
 .task-ready,
 .task-claimed {
-  color: var(--paper);
+  color: var(--wh-text);
 }
 
 .task-in_progress {
-  color: var(--sea-bright);
+  color: var(--wh-link);
 }
 
 .task-needs_review {
-  color: var(--amber);
+  color: var(--wh-wait-label);
 }
 
 .task-done {
-  color: var(--green);
+  color: var(--wh-ok-text);
 }
 
 .task-failed {
-  color: var(--red);
+  color: var(--wh-danger-text);
 }
 
 .task-backlog,
 .muted {
-  color: var(--fog);
+  color: var(--wh-text-3);
 }
 
 .new-task,
@@ -198,7 +198,7 @@ label.check {
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--fog);
+  color: var(--wh-text-3);
   margin: 6px 0 0;
 }
 
@@ -240,7 +240,7 @@ label.check {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 12px;
-  border: 1px solid var(--navy-line);
+  border: 1px solid var(--wh-line);
   border-radius: 6px;
   padding: 8px;
   margin: 0;

@@ -210,6 +210,7 @@ fn describe(ev: &Event, names: &HashMap<String, String>) -> Option<(&'static str
         "memory.approved" => ("memory", format!("approved memory {}{}", s("id"), if s("text").is_empty() { "" } else { ", with changed words" })),
         "memory.rejected" => ("memory", format!("rejected memory {}", s("id"))),
         "memory.edited" => ("memory", format!("changed memory {}", s("id"))),
+        "picture.set" => ("fleet", if str_of(p, "image").is_empty() { format!("removed the picture of {}", name(str_of(p, "machine"))) } else { format!("gave {} a picture", name(str_of(p, "machine"))) }),
         "memory.deleted" => ("memory", format!("deleted memory {}", s("id"))),
         "fleet.created" => ("fleet", format!("created the fleet \"{}\"", s("fleet_name"))),
         "machine.joined" => ("fleet", format!("{} joined the fleet", s("name"))),

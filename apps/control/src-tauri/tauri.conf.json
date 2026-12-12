@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Wheelhouse Control",
+  "productName": "Wheelhouse",
   "version": "0.1.0",
   "identifier": "dev.wheelhouse.control",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Wheelhouse Control",
+        "title": "Wheelhouse",
         "width": 1200,
         "height": 820,
         "minWidth": 720,

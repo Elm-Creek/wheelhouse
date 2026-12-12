@@ -30,6 +30,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/log/verify", get(verify))
         .route("/v1/machine/tags", post(tags))
         .route("/v1/machines/remove", post(remove))
+        .route("/v1/machines/{id}/picture", get(picture).post(picture_set))
         .route("/v1/tasks", get(task_list).post(task_create))
         .route("/v1/tasks/{id}", get(task_get).delete(task_delete))
         .route("/v1/tasks/{id}/claim", post(task_claim))
@@ -149,6 +150,22 @@ struct NetworkQuery {
 /// Every computer of this person's on the private network, and where each stands.
 async fn network(State(d): State<Arc<Daemon>>, Query(q): Query<NetworkQuery>) -> Res<wh_core::api::NetworkView> {
     Ok(Json(d.network_view(q.fresh).await))
+}
+
+async fn picture(State(d): State<Arc<Daemon>>, Path(id): Path<String>) -> Res<Value> {
+    let image = d.pictures()?.remove(&id).map(|(_, image)| image).unwrap_or_default();
+    Ok(Json(json!({"image": image})))
+}
+
+#[derive(Deserialize)]
+struct Picture {
+    #[serde(default)]
+    image: String,
+}
+
+async fn picture_set(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(req): Json<Picture>) -> Res<Value> {
+    d.picture_set(&caller(&h), &id, &req.image).map_err(|e| bad(e.to_string()))?;
+    Ok(Json(json!({})))
 }
 
 #[derive(Deserialize)]

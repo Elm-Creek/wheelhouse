@@ -32,11 +32,11 @@ async fn open_tasks_window(app: tauri::AppHandle) -> Result<(), String> {
 /// One line for the tray: machines up and sessions waiting on the human.
 fn summary(view: &FleetView) -> String {
     if view.machines.is_empty() {
-        return "Wheelhouse Control: not in a fleet yet".into();
+        return "Wheelhouse: not in a fleet yet".into();
     }
     let up = view.machines.iter().filter(|m| m.status != "offline").count();
     let waiting = view.sessions.iter().filter(|s| s.session.state == "waiting").count();
-    let mut s = format!("Wheelhouse Control: {up} of {} machines up", view.machines.len());
+    let mut s = format!("Wheelhouse: {up} of {} machines up", view.machines.len());
     if waiting > 0 {
         s.push_str(&format!(", {waiting} waiting on you"));
     }
@@ -54,10 +54,10 @@ fn show_main(app: &tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let open = MenuItem::with_id(app, "open", "Open Wheelhouse Control", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "Open Wheelhouse", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
-            let mut tray = TrayIconBuilder::with_id("status").tooltip("Wheelhouse Control").menu(&menu).on_menu_event(|app, event| match event.id.as_ref() {
+            let mut tray = TrayIconBuilder::with_id("status").tooltip("Wheelhouse").menu(&menu).on_menu_event(|app, event| match event.id.as_ref() {
                 "open" => show_main(app),
                 "quit" => app.exit(0),
                 _ => {}
@@ -73,7 +73,7 @@ pub fn run() {
                 loop {
                     let text = match Client::local().fleet().await {
                         Ok(v) => summary(&v),
-                        Err(_) => "Wheelhouse Control: daemon not running".to_string(),
+                        Err(_) => "Wheelhouse: daemon not running".to_string(),
                     };
                     if let Some(tray) = handle.tray_by_id("status") {
                         let _ = tray.set_tooltip(Some(&text));
@@ -85,5 +85,5 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![daemon, open_tasks_window])
         .run(tauri::generate_context!())
-        .expect("error while running Wheelhouse Control");
+        .expect("error while running Wheelhouse");
 }

@@ -15,10 +15,6 @@ export function AppIcon({ app }: { app: "control" }) {
   );
 }
 
-export function Wordmark({ product }: { product: string }) {
-  return (
-    <h1 className="wordmark">
-      Wheelhouse <span>{product}</span>
-    </h1>
-  );
+export function Wordmark() {
+  return <div className="wordmark">Wheelhouse</div>;
 }

@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { AppIcon, Wordmark } from "../../shared/Brand";
+import { Avatar, shrink } from "./Avatar";
 import { get, message, post } from "../../shared/api";
 import { ago, bytes, pct } from "../../shared/format";
 import { Chat } from "./Chat";
@@ -29,16 +30,33 @@ const SESSION_STATE: Record<SessionState, { glyph: string; label: string }> = {
 
 const STATE_ORDER: SessionState[] = ["working", "waiting", "done", "failed", "idle"];
 
-// Tabs in three groups: the work itself, the machines doing it, and how they are set up.
+// Pages in three groups: the machines, the work they do, and how they are set up.
 const GROUPS = [
-  { name: "Work", tabs: [["tasks", "Tasks"], ["chat", "Chat"], ["memory", "Memory"], ["jobs", "Queue and schedules"]] },
   { name: "Fleet", tabs: [["fleet", "Machines"], ["usage", "Tokens and quota"], ["alerts", "Alerts"], ["timeline", "Timeline"]] },
+  { name: "Work", tabs: [["tasks", "Tasks"], ["chat", "Chat"], ["memory", "Memory"], ["jobs", "Queue and schedules"]] },
   { name: "Setup", tabs: [["drift", "Drift"], ["keys", "Keys"], ["previews", "Preview links"]] },
 ] as const;
 type Tab = (typeof GROUPS)[number]["tabs"][number][0];
 const TABS: readonly string[] = GROUPS.flatMap((g) => g.tabs.map((t) => t[0]));
 // A window opened only for the task board.
 const SOLO_TASKS = location.hash === "#tasks-window";
+
+const SUBTITLE: Partial<Record<Tab, string>> = {
+  fleet: "Every machine, and the sessions running on them",
+  memory: "Facts and rules every later session is given",
+  drift: "Where the machines' agent setup differs",
+  keys: "Which credentials each machine holds, never their values",
+  previews: "Dev servers shared from a session",
+  timeline: "What agents and you have done",
+  jobs: "Work that starts by itself",
+};
+
+type Theme = "dark" | "light";
+function startTheme(): Theme {
+  const saved = localStorage.getItem("wh-theme");
+  if (saved === "dark" || saved === "light") return saved;
+  return matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
 
 function Meter({ label, value, detail }: { label: string; value: number; detail: string }) {
   const v = Math.max(0, Math.min(100, value));
@@ -82,21 +100,43 @@ function Sparkline({ machine }: { machine: Machine }) {
   );
 }
 
-function MachineCard({ machine: m }: { machine: Machine }) {
+function MachineCard({ machine: m, onError }: { machine: Machine; onError: (text: string) => void }) {
   const status = MACHINE_STATUS[m.status];
   const seen = m.is_self ? "This machine" : m.last_seen_ago_ms == null ? "Never heard from" : `Heartbeat ${ago(m.last_seen_ago_ms)} ago`;
   const counts = STATE_ORDER.filter((s) => (m.session_counts[s] ?? 0) > 0);
+  const setPicture = (image: Promise<string>) =>
+    image.then((i) => post(`/v1/machines/${m.id}/picture`, { image: i })).catch((e) => onError(`Can't change ${m.name}'s picture: ${message(e)}`));
   return (
     <article className={`card machine is-${m.status}`}>
       <header>
-        <h2>{m.name}</h2>
+        <label className="picture" title={`Choose a picture for ${m.name}`}>
+          <Avatar machine={m} size={52} />
+          <span className="visually-hidden">Choose a picture for {m.name}</span>
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) setPicture(shrink(f));
+            }}
+          />
+        </label>
+        <div className="who">
+          <h2>{m.name}</h2>
+          <p className="sub">{[m.hardware, m.status_reason || seen].filter(Boolean).join(" · ")}</p>
+          {m.picture && (
+            <p className="picture-actions">
+              <button className="quiet" onClick={() => setPicture(Promise.resolve(""))}>
+                Remove picture
+              </button>
+            </p>
+          )}
+        </div>
         <span className={`status status-${m.status}`}>
           <span aria-hidden="true">{status.glyph}</span> {status.label}
         </span>
       </header>
-      <p className="sub">
-        {[m.hardware, m.status_reason || seen].filter(Boolean).join(" · ")}
-      </p>
 
       {m.metrics ? (
         <div className="meters">
@@ -245,13 +285,19 @@ export function App() {
     }
   };
 
-  const [tab, setTabState] = useState<Tab>(() => (SOLO_TASKS ? "tasks" : (TABS.includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : "tasks")));
+  const [tab, setTabState] = useState<Tab>(() => (SOLO_TASKS ? "tasks" : (TABS.includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : "fleet")));
   // The address remembers the tab, so a reload comes back to it.
   const setTab = (t: Tab) => {
     history.replaceState(null, "", `#${t}`);
     setTabState(t);
   };
+  const [theme, setTheme] = useState<Theme>(startTheme);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("wh-theme", theme);
+  }, [theme]);
   const [attention, setAttention] = useState(0);
+  const [shared, setShared] = useState(0);
   const [unread, setUnread] = useState(0);
   const [proposed, setProposed] = useState(0);
 
@@ -264,8 +310,8 @@ export function App() {
       get<ChatRoom[]>("/v1/chat/rooms")
         .then((r) => live && setUnread(r.reduce((n, x) => n + x.unread, 0)))
         .catch(() => {});
-      get<unknown[]>("/v1/memory?status=held")
-        .then((m) => live && setProposed(m.length))
+      get<{ status: string }[]>("/v1/memory?status=all")
+        .then((m) => live && (setProposed(m.filter((x) => x.status === "held").length), setShared(m.filter((x) => x.status === "approved").length)))
         .catch(() => {});
       Promise.all([get<Alert[]>("/v1/alerts"), get<Approval[]>("/v1/approvals")])
         .then(([a, p]) => live && setAttention(a.filter((x) => x.acked_ms === 0).length + p.length))
@@ -284,39 +330,90 @@ export function App() {
   const up = machines.filter((m) => m.status !== "offline").length;
   const waiting = sessions.filter((s) => s.state === "waiting").length;
 
-  return (
-    <div className="app">
-      <header className="top">
-        <div className="brand">
-          <AppIcon app="control" />
-          <div>
-            <Wordmark product="Control" />
-            {fleet?.fleet_name && <p>{fleet.fleet_name}</p>}
-          </div>
-        </div>
-        {fleet && machines.length > 0 && (
-          <dl className="summary">
-            <div>
-              <dt>Machines up</dt>
-              <dd>
-                {up} of {machines.length}
-              </dd>
-            </div>
-            <div>
-              <dt>Sessions</dt>
-              <dd>{sessions.length}</dd>
-            </div>
-            <div className={waiting > 0 ? "attention" : ""}>
-              <dt>Waiting on you</dt>
-              <dd>
-                {waiting > 0 && <span aria-hidden="true">! </span>}
-                {waiting}
-              </dd>
-            </div>
-          </dl>
-        )}
-      </header>
+  const joined = machines.length > 0;
+  const badge = (id: Tab) => (id === "chat" ? unread : id === "memory" ? proposed : id === "alerts" ? attention : 0);
+  const title = SOLO_TASKS ? "Tasks" : joined ? (GROUPS.flatMap((g) => g.tabs as readonly (readonly [string, string])[]).find((t) => t[0] === tab)?.[1] ?? "") : "Wheelhouse";
 
+  return (
+    <div className={SOLO_TASKS ? "app solo" : "app"}>
+      {!SOLO_TASKS && (
+        <nav className="side" aria-label="Main">
+          <div className="brand">
+            <AppIcon app="control" />
+            <Wordmark />
+          </div>
+          {joined &&
+            GROUPS.map((g) => (
+              <Fragment key={g.name}>
+                <div className="nav-group">{g.name}</div>
+                {g.tabs.map(([id, label]) => (
+                  <button className="nav-item" key={id} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
+                    {label}
+                    {badge(id) > 0 && (
+                      <span className="badge">
+                        {badge(id)}
+                        <span className="visually-hidden">{id === "chat" ? " new" : id === "memory" ? " to review" : " need attention"}</span>
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </Fragment>
+            ))}
+          <div className="side-foot">
+            {machines.map((m) => {
+              const n = Object.values(m.session_counts).reduce((a, b) => a + b, 0);
+              return (
+                <div className="side-machine" key={m.id}>
+                  <span className={`dot is-${m.status}`} aria-hidden="true" />
+                  <Avatar machine={m} size={22} />
+                  <span className="side-name">{m.name}</span>
+                  <span className="muted">
+                    {m.status === "offline" ? "down" : m.status === "degraded" ? "degraded" : "up"} · {n === 0 ? "idle" : `${n} ${n === 1 ? "session" : "sessions"}`}
+                  </span>
+                </div>
+              );
+            })}
+            <div className="theme-toggle" role="group" aria-label="Colours">
+              <button aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}>
+                Dark
+              </button>
+              <button aria-pressed={theme === "light"} onClick={() => setTheme("light")}>
+                Light
+              </button>
+            </div>
+          </div>
+        </nav>
+      )}
+      <main className="main">
+        <header className="page-head">
+          <h1>{title}</h1>
+          {joined && SUBTITLE[tab] && !SOLO_TASKS && <span className="sub">{SUBTITLE[tab]}</span>}
+          {joined && (
+            <div className="pills">
+              {tab === "memory" ? (
+                <>
+                  <span className="pill">{shared} shared</span>
+                  <span className={proposed > 0 ? "pill attention" : "pill"}>{proposed} to review</span>
+                </>
+              ) : (
+                <>
+                  <span className="pill">
+                    {up} of {machines.length} machines up
+                  </span>
+                  <span className="pill">
+                    {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
+                  </span>
+                  {waiting > 0 && (
+                    <button className="pill attention" onClick={() => setTab("fleet")}>
+                      {waiting} waiting on you
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </header>
+        <div className={joined && tab === "chat" && !SOLO_TASKS ? "content flush" : "content"}>
       {error && (
         <p className="banner" role="alert">
           <span aria-hidden="true">✕</span> Can't reach the daemon: {error}.{fleet ? " Showing the last view received." : " Start it with “wheelhouse install”."}
@@ -334,25 +431,6 @@ export function App() {
 
       {fleet && machines.length === 0 && !error && <Join />}
 
-      {machines.length > 0 && !SOLO_TASKS && (
-        <nav className="tabs" aria-label="Sections">
-          {GROUPS.map((g) => (
-            <div className="tab-group" role="tablist" aria-label={g.name} key={g.name}>
-              <span className="tab-group-name" aria-hidden="true">
-                {g.name}
-              </span>
-              {g.tabs.map(([id, label]) => (
-                <button role="tab" key={id} aria-selected={tab === id} onClick={() => setTab(id)}>
-                  {label}
-                  {id === "chat" && unread > 0 && <span className="badge">{unread} new</span>}
-                  {id === "memory" && proposed > 0 && <span className="badge">{proposed} to review</span>}
-                  {id === "alerts" && attention > 0 && <span className="badge">{attention}</span>}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-      )}
       {machines.length > 0 && tab === "tasks" && <Tasks fleet={fleet} solo={SOLO_TASKS} />}
       {machines.length > 0 && tab === "drift" && <Drift />}
       {machines.length > 0 && tab === "keys" && <Keys />}
@@ -368,7 +446,7 @@ export function App() {
         <>
           <section aria-label="Machines" className="machines">
             {machines.map((m) => (
-              <MachineCard key={m.id} machine={m} />
+              <MachineCard key={m.id} machine={m} onError={(text) => setNotice({ ok: false, text })} />
             ))}
           </section>
 
@@ -414,6 +492,8 @@ export function App() {
           </section>
         </>
       )}
+        </div>
+      </main>
     </div>
   );
 }

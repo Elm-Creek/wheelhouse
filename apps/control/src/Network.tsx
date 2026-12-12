@@ -82,7 +82,7 @@ export function Network({ fleet }: { fleet: Fleet }) {
           </p>
           {code?.host === h.host ? (
             <p className="network-code" role="status">
-              Code <code>{code.code}</code>, good for {Math.round(code.expires_in_s / 60)} minutes and one machine. On {h.host}, open Wheelhouse Control and enter it, or run <code>wheelhouse join {code.code}</code>.
+              Code <code>{code.code}</code>, good for {Math.round(code.expires_in_s / 60)} minutes and one machine. On {h.host}, open the Wheelhouse app and enter it, or run <code>wheelhouse join {code.code}</code>.
             </p>
           ) : (
             <p className="actions">
@@ -173,7 +173,7 @@ export function Join() {
           }}
         >
           <p>
-            <strong>{h.host}</strong> is in {h.fleet_name ? `the fleet “${h.fleet_name}”` : "a fleet"}. To join it, open Wheelhouse Control on {h.host}, choose <em>Add to this fleet</em> beside this machine, and enter the code it shows.
+            <strong>{h.host}</strong> is in {h.fleet_name ? `the fleet “${h.fleet_name}”` : "a fleet"}. To join it, open the Wheelhouse app on {h.host}, choose <em>Add to this fleet</em> beside this machine, and enter the code it shows.
           </p>
           <label>
             Code from {h.host}

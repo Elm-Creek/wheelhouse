@@ -6,7 +6,7 @@
   "scripts": {
     "dev:control": "cd control && vite",
     "build:control": "cd control && tsc --noEmit && vite build",
-    "app:control": "cd control && tauri build && codesign --force --deep -s - '../../target/release/bundle/macos/Wheelhouse Control.app'"
+    "app:control": "cd control && tauri build && codesign --force --deep -s - '../../target/release/bundle/macos/Wheelhouse.app'"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

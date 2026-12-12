@@ -261,7 +261,7 @@ impl Daemon {
             2 => "outside the repository or on the network",
             _ => "irreversible or sensitive",
         };
-        let body = format!("Asks permission for {tool} (tier {tier}: {tier_words}; {why}): {}\nAnswer in Control, or with: wheelhouse approve {id}  /  wheelhouse deny {id}", clip(&action, 600));
+        let body = format!("Asks permission for {tool} (tier {tier}: {tier_words}; {why}): {}\nAnswer in the Wheelhouse app, or with: wheelhouse approve {id}  /  wheelhouse deny {id}", clip(&action, 600));
         let room = format!("dm:{}/{}", self.id, block(session));
         if let Err(e) = self.chat_post(&Caller::human().as_daemon(), crate::chat::Post { room: Some(room), to: vec!["human".into()], body }) {
             tracing::warn!("announcing a permission request: {e}");
