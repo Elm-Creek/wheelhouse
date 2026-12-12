@@ -12,9 +12,48 @@ fn daemon_binary() -> Result<PathBuf> {
     let me = std::env::current_exe()?.canonicalize()?;
     let beside = me.with_file_name("wheelhoused");
     if beside.is_file() {
-        return Ok(beside);
+        return Ok(stable_path(&beside));
     }
     bail!("wheelhoused was not found next to {}; install both programs in the same directory", me.display())
+}
+
+/// Homebrew keeps each version in its own folder and a link that always
+/// points at the current one. The service must name the link, or an upgrade
+/// would leave it starting a program that is gone.
+fn stable_path(p: &Path) -> PathBuf {
+    let parts: Vec<_> = p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    if let Some(i) = parts.iter().position(|c| c == "Cellar") {
+        if parts.len() > i + 2 {
+            let mut prefix: PathBuf = parts[..i].iter().collect();
+            prefix.push("opt");
+            prefix.push(&parts[i + 1]);
+            let link = parts[i + 3..].iter().fold(prefix, |a, c| a.join(c));
+            if link.is_file() {
+                return link;
+            }
+        }
+    }
+    p.to_path_buf()
+}
+
+/// macOS: give the daemon this machine's fixed local signature, so the
+/// keychain sees every build as the same program. A build that already
+/// carries a Developer ID signature is left as it is.
+#[cfg(target_os = "macos")]
+fn sign(bin: &Path) {
+    use std::io::Write;
+    let run = || -> Result<()> {
+        let mut child = Command::new("/bin/sh").args(["-s", "--"]).arg(bin).arg(LABEL).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
+        child.stdin.take().context("no stdin")?.write_all(include_str!("../../../scripts/sign.sh").as_bytes())?;
+        let out = child.wait_with_output()?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(())
+    };
+    if let Err(e) = run() {
+        println!("Could not sign the daemon ({e}). It still runs; the keychain may ask again after each upgrade.");
+    }
 }
 
 fn sh(cmd: &mut Command) -> Result<(bool, String)> {
@@ -42,6 +81,7 @@ mod imp {
     pub fn install(home: &Path) -> Result<()> {
         let bin = daemon_binary()?;
         std::fs::create_dir_all(home)?;
+        super::sign(&bin);
         // launchd starts programs with a bare PATH; pass on the one that can
         // find rex, tailscale and git.
         let path = super::service_path();

@@ -19,6 +19,7 @@ type Res<T> = Result<Json<T>, ApiErr>;
 pub(crate) fn router(d: Arc<Daemon>) -> Router {
     Router::new()
         .route("/v1/status", get(status))
+        .route("/v1/setup", get(setup))
         .route("/v1/fleet", get(fleet))
         .route("/v1/init", post(init))
         .route("/v1/pair/code", post(pair_code))
@@ -101,6 +102,11 @@ fn bad(msg: impl Into<String>) -> ApiErr {
 
 async fn status(State(d): State<Arc<Daemon>>) -> Res<Status> {
     Ok(Json(crate::view::status(&d)?))
+}
+
+async fn setup(State(d): State<Arc<Daemon>>) -> Res<Value> {
+    let checks = tokio::task::spawn_blocking(move || d.setup_checks()).await.map_err(|e| bad(e.to_string()))?;
+    Ok(Json(json!({"checks": checks})))
 }
 
 async fn fleet(State(d): State<Arc<Daemon>>) -> Res<FleetView> {

@@ -1,0 +1,150 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds the daemon and command line tools for
+# each supported machine and publishes them as a GitHub release, with a
+# checksum beside each file. scripts/get.sh installs from these.
+#
+# Signing with an Apple Developer ID is switched on by adding these
+# repository secrets; without them the macOS programs are published unsigned
+# and the installer gives them a local signature instead:
+#   MACOS_CERTIFICATE           the "Developer ID Application" certificate and key, a .p12 file, base64
+#   MACOS_CERTIFICATE_PASSWORD  the password of that .p12 file
+#   APPLE_ID                    the Apple account that notarizes
+#   APPLE_APP_PASSWORD          an app-specific password for that account
+#   APPLE_TEAM_ID               the ten-character team id
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to build and release, such as v0.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-14
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: The tag matches the version in Cargo.toml
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$TAG" ]; then
+            echo "Tag $TAG does not match the workspace version $version" >&2
+            exit 1
+          fi
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} -p wh-daemon -p wh-cli
+
+      - name: Sign with the Developer ID and notarize (macOS, when the secrets are set)
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$MACOS_CERTIFICATE" ]; then
+            echo "No Developer ID certificate is configured; publishing unsigned programs."
+            exit 0
+          fi
+          out=target/${{ matrix.target }}/release
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          kpass=$(openssl rand -hex 24)
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kpass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$kpass" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kpass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)"/\1/')
+          test -n "$identity"
+          codesign --force --timestamp --options runtime --identifier dev.wheelhouse.wheelhoused --sign "$identity" "$out/wheelhoused"
+          codesign --force --timestamp --options runtime --identifier dev.wheelhouse.cli --sign "$identity" "$out/wheelhouse"
+          codesign --force --timestamp --options runtime --identifier dev.wheelhouse.cli --sign "$identity" "$out/wh"
+          (cd "$out" && zip -q "$RUNNER_TEMP/notarize.zip" wheelhoused wheelhouse wh)
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+          security delete-keychain "$keychain"
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Package
+        shell: bash
+        run: |
+          out=target/${{ matrix.target }}/release
+          mkdir -p dist/wheelhouse
+          cp "$out/wheelhouse" "$out/wh" "$out/wheelhoused" LICENSE dist/wheelhouse/
+          file="wheelhouse-${{ matrix.target }}.tar.gz"
+          tar -czf "dist/$file" -C dist wheelhouse
+          (cd dist && (shasum -a 256 "$file" 2>/dev/null || sha256sum "$file") > "$file.sha256")
+          cat "dist/$file.sha256"
+          "$out/wheelhouse" --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp scripts/get.sh dist/install.sh
+          ls -la dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "Wheelhouse ${TAG#v}" --generate-notes
+          fi

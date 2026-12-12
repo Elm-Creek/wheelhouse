@@ -12,6 +12,11 @@ set -eu
 [ "$(uname)" = Darwin ] || exit 0
 PROGRAM="$1"
 IDENTIFIER="$2"
+# A released build signed with a Developer ID is already the same program
+# from one version to the next. Leave its signature alone.
+if /usr/bin/codesign -dvv "$PROGRAM" 2>&1 | grep -q "Authority=Developer ID Application"; then
+  exit 0
+fi
 DIR="${WHEELHOUSE_SIGNING_DIR:-$HOME/Library/Application Support/wheelhouse}"
 KC="$DIR/signing.keychain-db"
 PASS_FILE="$DIR/signing.pass"

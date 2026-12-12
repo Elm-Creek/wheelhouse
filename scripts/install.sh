@@ -10,9 +10,8 @@ mkdir -p "$BIN"
 for f in wheelhouse wh wheelhoused; do
   install -m 0755 "target/release/$f" "$BIN/$f"
 done
-# So the keychain treats every build as the same program (macOS only).
-scripts/sign.sh "$BIN/wheelhoused" dev.wheelhouse.wheelhoused
+# This also signs the daemon so the keychain treats every build as the same
+# program (macOS only).
 "$BIN/wheelhouse" install
 echo
-echo "Next: 'wheelhouse init <fleet name>' on the first machine,"
-echo "      'wheelhouse pair' there and 'wheelhouse join <code>' on each other machine."
+echo "Next: run 'wheelhouse setup'. It checks this machine and walks you through the rest."

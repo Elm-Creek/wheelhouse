@@ -13,6 +13,7 @@ pub mod update;
 pub mod memory;
 pub mod network;
 pub mod presence;
+pub mod setup;
 pub mod preview;
 pub mod config;
 mod failover;

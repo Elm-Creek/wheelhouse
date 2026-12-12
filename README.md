@@ -53,12 +53,39 @@ This repository is at milestone 6.
 ## Install on a machine
 
 ```sh
-scripts/install.sh            # builds, installs to ~/.local/bin, starts the daemon at login
+curl -fsSL https://www.getwheelhouse.ai/install.sh | sh
+wheelhouse setup
+```
+
+The first line downloads the ready-built daemon and command line tools for
+this machine (macOS on Apple Silicon, Linux on x86-64 or ARM), checks them
+against the release's published checksum, puts them in `~/.local/bin` and
+starts the daemon at login. It installs nothing outside your home folder and
+needs no sudo. Run it again to upgrade. With Homebrew:
+`brew install elm-creek/tap/wheelhouse`, then `wheelhouse install`.
+
+`wheelhouse setup` looks at what the machine still needs and walks you
+through it: the daemon, the private network, starting a fleet or joining one
+with a code, and giving your agents the tools. `wheelhouse setup --check`
+only reports. The steps it takes can also be run one at a time:
+
+```sh
 wheelhouse init "My fleet"    # first machine only
 wheelhouse pair               # on a machine in the fleet: prints a one-time code
 wheelhouse join <code>        # on the new machine
 wheelhouse dash               # live dashboard in the terminal
 ```
+
+To build from source instead (needs Rust): `scripts/install.sh` builds,
+installs to `~/.local/bin` and starts the daemon at login. The desktop app
+is built from source for now: `cd apps && pnpm install && pnpm app:control`.
+
+Releases: pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`,
+which builds for each supported machine and publishes a GitHub release with
+a checksum beside each file. The workflow's header lists the repository
+secrets that switch on Apple Developer ID signing and notarization; without
+them the macOS programs are published unsigned and `wheelhouse install`
+gives the daemon a local signature.
 
 Which machines are in the fleet is expected to change. `wheelhouse network`
 (and the Machines page of the app) lists your own computers on the
@@ -77,10 +104,11 @@ Light switch at its foot; the colours are the tokens in
 the Machines page: the image is cropped square, shrunk to 256 pixels and
 kept in the log, so every machine shows it. Only you can set one.
 
-Upgrading: run `scripts/install.sh` again. On macOS the new daemon is a
-different program as far as the keychain is concerned, so it waits until you
-answer two keychain prompts with "Always Allow" (its database key and its
-signing key). Signing the build with a fixed identity would remove this.
+Upgrading: run the installer again (or `scripts/install.sh` from source).
+On macOS `wheelhouse install` signs the daemon with a fixed identity kept on
+this machine, so the keychain treats every build as the same program and
+asks only on the first install: twice, for the database key and the signing
+key; answer "Always Allow".
 
 Tasks and handoff:
 

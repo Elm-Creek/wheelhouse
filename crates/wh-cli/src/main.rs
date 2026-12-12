@@ -9,6 +9,7 @@ mod fmt;
 mod mcp;
 mod memory;
 mod service;
+mod setup;
 mod tasks;
 
 use anyhow::{bail, Result};
@@ -238,6 +239,12 @@ enum Cmd {
     Agents {
         #[command(subcommand)]
         cmd: AgentsCmd,
+    },
+    /// Check what this machine still needs and walk through it: the daemon, the private network, a fleet, your agents.
+    Setup {
+        /// Only report; ask nothing and change nothing
+        #[arg(long)]
+        check: bool,
     },
     /// Start the daemon at login and keep it running.
     Install,
@@ -628,6 +635,28 @@ async fn main() {
     }
 }
 
+/// Join a fleet with a pairing code, finding the machine that issued it on
+/// the private network when no address is given.
+pub(crate) async fn join(c: &Client, args: &[String]) -> Result<serde_json::Value> {
+    let (addr, code) = match args {
+        [addr, code] => (addr.clone(), code.clone()),
+        [code] => {
+            let found = c.discover().await?;
+            let hosts: Vec<_> = found["daemons"].as_array().cloned().unwrap_or_default().into_iter().filter(|d| d["in_fleet"] == true).collect();
+            match hosts.as_slice() {
+                [one] => (one["addr"].as_str().unwrap_or_default().to_string(), code.clone()),
+                [] => bail!("found no Wheelhouse fleet on the private network; give the address: wheelhouse join <addr> <code>"),
+                many => {
+                    let names: Vec<_> = many.iter().map(|d| format!("{} ({})", d["name"].as_str().unwrap_or("?"), d["addr"].as_str().unwrap_or("?"))).collect();
+                    bail!("found several machines: {}. Say which one issued the code: wheelhouse join <addr> <code>", names.join(", "))
+                }
+            }
+        }
+        _ => bail!("give a pairing code, or an address and a code"),
+    };
+    Ok(c.join(&addr, &code).await?)
+}
+
 async fn run(cli: Cli) -> Result<()> {
     let home = cli.home.unwrap_or_else(wh_core::paths::home);
     // Inside an agent's session, act as that session; otherwise as the human.
@@ -669,23 +698,8 @@ async fn run(cli: Cli) -> Result<()> {
             }
         }
         Cmd::Join { args } => {
-            let (addr, code) = match args.as_slice() {
-                [addr, code] => (addr.clone(), code.clone()),
-                [code] => {
-                    let found = c.discover().await?;
-                    let hosts: Vec<_> = found["daemons"].as_array().cloned().unwrap_or_default().into_iter().filter(|d| d["in_fleet"] == true).collect();
-                    match hosts.as_slice() {
-                        [one] => (one["addr"].as_str().unwrap_or_default().to_string(), code.clone()),
-                        [] => bail!("found no Wheelhouse fleet on the private network; give the address: wheelhouse join <addr> <code>"),
-                        many => {
-                            let names: Vec<_> = many.iter().map(|d| format!("{} ({})", d["name"].as_str().unwrap_or("?"), d["addr"].as_str().unwrap_or("?"))).collect();
-                            bail!("found several machines: {}. Say which one issued the code: wheelhouse join <addr> <code>", names.join(", "))
-                        }
-                    }
-                }
-                _ => unreachable!("clap limits this to one or two values"),
-            };
-            let r = c.join(&addr, &code).await?;
+            let addr = args.first().cloned().unwrap_or_default();
+            let r = join(&c, &args).await?;
             if json {
                 return print_json(&r);
             }
@@ -971,6 +985,7 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Mcp => mcp::serve(c).await?,
         Cmd::Agents { cmd: AgentsCmd::Install } => agents::install()?,
         Cmd::Agents { cmd: AgentsCmd::Uninstall } => agents::uninstall()?,
+        Cmd::Setup { check } => setup::run(&c, &home, check, json).await?,
         Cmd::Install => service::install(&home)?,
         Cmd::Uninstall => service::uninstall()?,
         Cmd::Restart => service::restart()?,
