@@ -1545,6 +1545,7 @@ async fn a_backup_holds_the_whole_log_and_restores_only_what_checks_out() {
     }
 
     // On a machine that holds everything already, nothing is added.
+    until("alfred to hold it all", Duration::from_secs(5), || alfred.d().store.count().unwrap() >= info.events).await;
     let again = alfred.d().restore(&h, &info.path).unwrap();
     assert_eq!((again.read, again.added, again.rejected.len()), (info.events, 0, 0));
 
@@ -1570,4 +1571,48 @@ async fn a_backup_holds_the_whole_log_and_restores_only_what_checks_out() {
     assert!(late.d().restore(&h, bad.to_str().unwrap()).unwrap().added == 0);
     assert!(late.d().restore(&h, "/no/such/file").is_err());
     stop(vec![batman, alfred, robin, late, other, solo]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_machine_sends_its_build_to_the_others() {
+    let dirs: Vec<_> = (0..3).map(|i| std::path::PathBuf::from(format!("/tmp/wh-upd-{i}-{}", hex::encode(wh_core::random_bytes::<4>())))).collect();
+    for (i, d) in dirs.iter().enumerate() {
+        std::fs::create_dir_all(d).unwrap();
+        for p in wh_daemon::update::PROGRAMS {
+            std::fs::write(d.join(p), format!("{p} build {i}")).unwrap();
+        }
+    }
+    let net = || Arc::new(Fixed("127.0.0.1".parse().unwrap()));
+    let batman = node_on("batman", net(), |c| c.update_dir = Some(dirs[0].clone())).await;
+    let alfred = node_on("alfred", net(), |c| c.update_dir = Some(dirs[1].clone())).await;
+    let robin = node_on("robin", net(), |c| c.update_dir = Some(dirs[2].clone())).await;
+    batman.d().init_fleet("test").unwrap();
+    for n in [&alfred, &robin] {
+        let code = batman.d().pair_code().unwrap().code;
+        n.d().join(&batman.addr(), &code).await.unwrap();
+    }
+    until("everyone up", Duration::from_secs(10), || batman.d().fleet_view().unwrap().machines.iter().filter(|m| m.status == "online").count() == 3).await;
+
+    assert!(batman.d().fleet_update(&agent_on(&batman, "block:x#1", "/tmp"), &[]).await.is_err(), "an agent cannot install programs on the fleet");
+    let rows = batman.d().fleet_update(&Caller::human(), &["robin".to_string()]).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].ok, "{:?}", rows[0]);
+    let read = |i: usize, p: &str| std::fs::read_to_string(dirs[i].join(p)).unwrap();
+    assert_eq!((read(2, "wheelhoused"), read(2, "wh"), read(1, "wheelhoused")), ("wheelhoused build 0".to_string(), "wh build 0".to_string(), "wheelhoused build 1".to_string()));
+    assert!(!robin.home.join("update").exists(), "nothing is left behind");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(dirs[2].join("wheelhoused")).unwrap().permissions().mode() & 0o777, 0o755);
+    }
+    until("the timeline to say so", Duration::from_secs(5), || batman.d().audit(&Default::default()).unwrap().iter().any(|a| a.kind == "update.applied" && a.machine_name == "robin")).await;
+
+    // With no names, every other machine.
+    let all = batman.d().fleet_update(&Caller::human(), &[]).await.unwrap();
+    assert!(all.len() == 2 && all.iter().all(|r| r.ok), "{all:?}");
+    assert_eq!(read(1, "wheelhouse"), "wheelhouse build 0");
+    stop(vec![batman, alfred, robin]).await;
+    for d in dirs {
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

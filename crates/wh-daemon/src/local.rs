@@ -28,6 +28,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/settings", get(settings).post(settings_set))
         .route("/v1/reset", post(reset))
         .route("/v1/search", get(search))
+        .route("/v1/update", post(fleet_update))
         .route("/v1/backups", get(backups).post(backup))
         .route("/v1/backups/restore", post(restore))
         .route("/v1/sessions/start", post(session_start))
@@ -152,6 +153,16 @@ async fn discover(State(d): State<Arc<Daemon>>) -> Res<Value> {
 
 async fn budget_set(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<wh_core::api::Budget>) -> Res<wh_core::api::Budget> {
     user(d.budget_set(&caller(&h), &b).map(|_| d.budget()))
+}
+
+#[derive(Deserialize)]
+struct UpdateBody {
+    #[serde(default)]
+    machines: Vec<String>,
+}
+
+async fn fleet_update(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<UpdateBody>) -> Res<Vec<crate::update::Updated>> {
+    user(d.fleet_update(&caller(&h), &b.machines).await)
 }
 
 #[derive(Deserialize)]

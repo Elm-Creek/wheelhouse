@@ -17,6 +17,91 @@ type Machine = {
 type Asked = { machine: string; name: string; at: string; at_name: string };
 type Backup = { path: string; fleet_name: string; machine: string; made_ms: number; events: number; bytes: number };
 
+type Updated = { machine: string; name: string; ok: boolean; detail: string };
+
+/** Which build each machine runs, and a way to bring the others to this one's. */
+function Versions({ fleet }: { fleet: Fleet }) {
+  const me = fleet.machines.find((m) => m.is_self);
+  const [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState(false);
+  const [rows, setRows] = useState<Updated[] | null>(null);
+  const [fail, setFail] = useState("");
+  if (!me) return null;
+  const behind = fleet.machines.filter((m) => !m.is_self && m.version !== me.version);
+  const go = () => {
+    setBusy(true);
+    setSure(false);
+    setFail("");
+    post<Updated[]>("/v1/update", { machines: behind.map((m) => m.id) })
+      .then(setRows)
+      .catch((e) => setFail("Can't update: " + message(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <section className="card settings" aria-labelledby="set-version">
+      <h2 id="set-version">Wheelhouse version</h2>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Machine</th>
+              <th>Build</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {fleet.machines.map((m) => (
+              <tr key={m.id}>
+                <td>{m.name}</td>
+                <td>
+                  <code>{m.version || "unknown"}</code>
+                </td>
+                <td>{m.is_self ? "This machine" : m.version === me.version ? "✓ Same as this machine" : m.status === "offline" ? "Differs; offline" : "! Differs from this machine"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {fail && (
+        <p className="banner" role="alert">
+          <span aria-hidden="true">✕</span> {fail}
+        </p>
+      )}
+      {rows && (
+        <ul className="plain">
+          {rows.map((r) => (
+            <li key={r.machine}>
+              <span aria-hidden="true">{r.ok ? "✓" : "✕"}</span> <strong>{r.name}</strong>: {r.detail}
+            </li>
+          ))}
+        </ul>
+      )}
+      {behind.length === 0 ? (
+        <p className="muted">Every machine runs the same build.</p>
+      ) : sure ? (
+        <p className="actions" role="alertdialog" aria-label="Update the other machines">
+          <span>
+            Install {me.name}'s build on {behind.map((m) => m.name).join(", ")} and restart their daemons?
+          </span>
+          <button className="primary" onClick={go}>
+            Yes, update
+          </button>
+          <button onClick={() => setSure(false)}>No</button>
+        </p>
+      ) : (
+        <p className="actions">
+          <button className="strong" disabled={busy} onClick={() => setSure(true)}>
+            {busy ? "Sending…" : "Update " + behind.map((m) => m.name).join(", ") + " to this machine's build…"}
+          </button>
+        </p>
+      )}
+      <p className="muted small">
+        This sends {me.name}'s daemon and command-line programs to the other machines, which check them and restart. Agent sessions keep running. It works between machines of the same kind, and it does not replace this desktop app on the other machines: that still needs a rebuild there. After an update a Mac may ask once more to let the daemon use its keychain.
+      </p>
+    </section>
+  );
+}
+
 /** Copies of the log on this machine, and a way to make one or read one back. */
 function Backups({ machine, act }: { machine: string; act: (what: string, p: Promise<unknown>, ok: string) => Promise<void> }) {
   const [list, setList] = useState<{ folder: string; backups: Backup[] } | null>(null);
@@ -252,6 +337,8 @@ export function Settings({ fleet }: { fleet: Fleet }) {
           </div>
         </form>
       )}
+
+      <Versions fleet={fleet} />
 
       <Backups machine={s.machine} act={act} />
 

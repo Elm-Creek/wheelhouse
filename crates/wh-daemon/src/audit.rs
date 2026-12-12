@@ -184,6 +184,8 @@ fn describe(ev: &Event, names: &HashMap<String, String>) -> Option<(&'static str
         "handoff.failed" => ("handoff", format!("handoff failed: {}", clip(&s("error"), 200))),
         "chat.posted" => ("chat", format!("said in {}: {}", if s("room").starts_with("dm:") { "a direct message".to_string() } else { s("room") }, clip(&s("body"), 200))),
         "job.added" => ("job", format!("added job \"{}\"", s("name"))),
+        "update.sent" => ("fleet", format!("sent Wheelhouse {} to {}", s("build"), p["machines"].as_array().map(|a| a.iter().filter_map(|m| m.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default())),
+        "update.applied" => ("fleet", format!("installed Wheelhouse {} sent by {}", s("build"), name(&s("from")))),
         "budget.set" => ("fleet", format!("set the spending limits to ${:.2} a day and ${:.2} a month", p["day_usd"].as_f64().unwrap_or(0.0), p["month_usd"].as_f64().unwrap_or(0.0))),
         "job.edited" => ("job", format!("changed job \"{}\": budget {} tokens", s("name"), p["budget_tokens"].as_u64().unwrap_or(0))),
         "job.removed" => ("job", format!("removed job {}", name(&[s("job"), s("id")].concat()))),

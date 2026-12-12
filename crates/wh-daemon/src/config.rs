@@ -120,6 +120,8 @@ pub struct Config {
     /// Where to send alerts for a phone: "ntfy", "pushover" or "webhook", with its address.
     pub notify_kind: String,
     pub notify_url: String,
+    /// Where the programs are, for sending and receiving an update. Default: beside the running daemon. Set in tests.
+    pub update_dir: Option<PathBuf>,
     pub timing: Timing,
 }
 
@@ -212,6 +214,7 @@ impl Config {
             desktop_notify: true,
             notify_kind: String::new(),
             notify_url: String::new(),
+            update_dir: None,
             timing: Timing::default(),
         }
     }

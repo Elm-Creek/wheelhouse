@@ -9,6 +9,7 @@ pub mod audit;
 pub mod drift;
 pub mod keys;
 pub mod control;
+pub mod update;
 pub mod memory;
 pub mod network;
 pub mod presence;
@@ -42,7 +43,8 @@ use wh_core::{Author, Clock, EphEntry, Event, MachineKey};
 use wh_eventlog::Store;
 use wh_sync::Members;
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// What other machines are told this daemon is: its version and the commit it was built from.
+pub const VERSION: &str = update::BUILD;
 
 /// An error answer from either API: a status and one plain sentence.
 pub(crate) struct ApiErr(pub axum::http::StatusCode, pub String);

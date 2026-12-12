@@ -79,6 +79,9 @@ enum Cmd {
     /// it gets a new identity, so it can join a fleet again. For a machine
     /// that was removed, or one moving to another fleet.
     Reset,
+    /// Install this machine's build of Wheelhouse on the other machines and restart their daemons.
+    /// With no names, every other machine that is up.
+    UpdateFleet { machines: Vec<String> },
     /// Write a copy of the fleet's log to a file. The copy is not encrypted.
     Backup {
         /// The folder to write in. Default: the backups folder in this machine's data directory.
@@ -752,6 +755,18 @@ async fn run(cli: Cli) -> Result<()> {
                 return print_json(&r);
             }
             println!("Removed {} from the fleet.", r["removed"].as_str().unwrap_or(&machine));
+        }
+        Cmd::UpdateFleet { machines } => {
+            let rows: Vec<serde_json::Value> = c.post("/v1/update", &json!({"machines": machines})).await?;
+            if json {
+                return print_json(&rows);
+            }
+            for r in &rows {
+                println!("{} {}: {}", if r["ok"] == true { "✓" } else { "✕" }, r["name"].as_str().unwrap_or(""), r["detail"].as_str().unwrap_or(""));
+            }
+            if rows.is_empty() {
+                println!("There is no other machine to update.");
+            }
         }
         Cmd::Backup { dir } => {
             let dir = dir.map(|d| std::path::absolute(&d).map(|p| p.display().to_string()).unwrap_or(d)).unwrap_or_default();

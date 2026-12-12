@@ -130,7 +130,7 @@ pub trait Presence: Send + Sync {
     fn confirm(&self, reason: &str) -> Result<bool>;
 }
 
-/// Where the system cannot ask (anything but macOS for now): no question is put.
+/// Where the system cannot ask (neither macOS nor Linux): no question is put.
 pub struct Unasked;
 
 impl Presence for Unasked {
@@ -175,12 +175,99 @@ impl Presence for SystemPrompt {
     }
 }
 
+/// Linux has no one system question like the Mac's, so the daemon puts its
+/// own: a dialog that names the action and asks for the login password, which
+/// the system then checks. Knowing the password is the proof; a program can
+/// raise or close the dialog, but it cannot answer it.
+pub mod linux {
+    use anyhow::{bail, Context, Result};
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    /// The two things the question needs from the machine.
+    pub trait Desk: Send + Sync {
+        /// Show `text` and return what the person typed, or None if they closed it.
+        fn ask_password(&self, text: &str) -> Result<Option<String>>;
+        /// Whether `password` is this user's login password.
+        fn check(&self, password: &str) -> Result<bool>;
+    }
+
+    pub const TRIES: usize = 3;
+
+    pub fn confirm(desk: &dyn Desk, reason: &str) -> Result<bool> {
+        let mut text = format!("wheelhoused is trying to {reason}.\n\nEnter your login password to allow it, or cancel to refuse.");
+        for left in (0..TRIES).rev() {
+            let Some(password) = desk.ask_password(&text)? else { return Ok(false) };
+            if !password.is_empty() && desk.check(&password)? {
+                return Ok(true);
+            }
+            text = format!("That password was not right ({left} more tries).\n\nwheelhoused is trying to {reason}.");
+        }
+        Ok(false)
+    }
+
+    pub struct System;
+
+    fn which(names: &[&str]) -> Option<std::path::PathBuf> {
+        let dirs = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin"];
+        names.iter().flat_map(|n| dirs.iter().map(move |d| std::path::Path::new(d).join(n))).find(|p| p.is_file())
+    }
+
+    impl Desk for System {
+        fn ask_password(&self, text: &str) -> Result<Option<String>> {
+            if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+                bail!("this machine has no screen session to ask on. On a machine you sit at, run `wheelhouse confirm here <this machine>` so its questions are asked there");
+            }
+            // Fixed paths, so a program earlier on PATH cannot stand in for the dialog.
+            let mut cmd = if let Some(z) = which(&["zenity"]) {
+                let mut c = Command::new(z);
+                c.args(["--entry", "--hide-text", "--title", "Wheelhouse", "--width", "460", "--text", text]);
+                c
+            } else if let Some(k) = which(&["kdialog"]) {
+                let mut c = Command::new(k);
+                c.args(["--title", "Wheelhouse", "--password", text]);
+                c
+            } else {
+                bail!("install zenity or kdialog so Wheelhouse can ask you to confirm, or have this machine's questions asked on another machine");
+            };
+            let out = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().context("showing the question")?;
+            if !out.status.success() {
+                return Ok(None);
+            }
+            Ok(Some(String::from_utf8_lossy(&out.stdout).trim_end_matches(['\n', '\r']).to_string()))
+        }
+
+        fn check(&self, password: &str) -> Result<bool> {
+            // The helper pam_unix itself uses to check the calling user's own password.
+            let helper = which(&["unix_chkpwd"]).context("this system has no unix_chkpwd to check a password with")?;
+            let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).context("cannot tell which user this is")?;
+            let mut child = Command::new(helper).args([user.as_str(), "nonull"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+            {
+                let mut stdin = child.stdin.take().context("no way to hand over the password")?;
+                stdin.write_all(password.as_bytes())?;
+                stdin.write_all(&[0])?;
+            }
+            Ok(child.wait()?.success())
+        }
+    }
+
+    impl super::Presence for System {
+        fn confirm(&self, reason: &str) -> Result<bool> {
+            confirm(self, reason)
+        }
+    }
+}
+
 pub(crate) fn system() -> std::sync::Arc<dyn Presence> {
     #[cfg(target_os = "macos")]
     {
         std::sync::Arc::new(SystemPrompt)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        std::sync::Arc::new(linux::System)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         std::sync::Arc::new(Unasked)
     }
@@ -357,6 +444,40 @@ impl Daemon {
                 Asked { at_name: self.machine_name(&at), at, machine: m.id, name: m.name }
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod linux_tests {
+    use super::linux::{confirm, Desk};
+    use std::sync::Mutex;
+
+    /// A person who types these answers in turn; None closes the dialog.
+    struct Typed(Mutex<Vec<Option<&'static str>>>, Mutex<Vec<String>>);
+    impl Desk for Typed {
+        fn ask_password(&self, text: &str) -> anyhow::Result<Option<String>> {
+            self.1.lock().unwrap().push(text.to_string());
+            Ok(self.0.lock().unwrap().remove(0).map(str::to_string))
+        }
+        fn check(&self, password: &str) -> anyhow::Result<bool> {
+            Ok(password == "right")
+        }
+    }
+    fn typed(a: &[Option<&'static str>]) -> Typed {
+        Typed(Mutex::new(a.to_vec()), Mutex::new(vec![]))
+    }
+
+    #[test]
+    fn the_password_is_the_proof_and_the_question_names_the_action() {
+        let d = typed(&[Some("right")]);
+        assert!(confirm(&d, "delete task T-1").unwrap());
+        assert!(d.1.lock().unwrap()[0].contains("delete task T-1"));
+        // Closing the dialog refuses; so do an empty answer and three wrong ones.
+        assert!(!confirm(&typed(&[None]), "x").unwrap());
+        assert!(!confirm(&typed(&[Some("no"), Some(""), Some("nope")]), "x").unwrap());
+        let d = typed(&[Some("no"), Some("right")]);
+        assert!(confirm(&d, "copy a key").unwrap());
+        assert!(d.1.lock().unwrap()[1].contains("not right") && d.1.lock().unwrap()[1].contains("copy a key"));
     }
 }
 

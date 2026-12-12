@@ -32,6 +32,8 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/peer/v1/config/read", post(config_read).layer(DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route("/peer/v1/config/pull", post(config_pull))
         .route("/peer/v1/preview/share", post(preview_share))
+        .route("/peer/v1/update/file", post(update_file))
+        .route("/peer/v1/update/apply", post(update_apply))
         .route("/peer/v1/session/start", post(session_start))
         .route("/peer/v1/session/screen", post(session_screen))
         .route("/peer/v1/session/stop", post(session_stop))
@@ -181,6 +183,26 @@ async fn preview_revoke(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: 
     fellow(&d, &headers, "/peer/v1/preview/revoke", &body)?;
     let relay: crate::preview::RevokeRelay = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
     d.preview_end(&relay, "revoked").await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({})))
+}
+
+/// A member sends one of its programs, ahead of asking this machine to install them.
+async fn update_file(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/update/file", &body)?;
+    d.update_file(serde_json::from_slice(&body)?).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({})))
+}
+
+async fn update_apply(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    let from = fellow(&d, &headers, "/peer/v1/update/apply", &body)?;
+    d.update_apply(&from, serde_json::from_slice(&body)?).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    if d.cfg.update_dir.is_none() {
+        // The service manager starts the daemon again, now the new one.
+        tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            std::process::exit(0);
+        });
+    }
     Ok(Json(serde_json::json!({})))
 }
 
