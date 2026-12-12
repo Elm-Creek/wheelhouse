@@ -52,7 +52,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/providers/{name}", post(provider_set))
         .route("/v1/jobs", get(jobs).post(job_add))
         .route("/v1/jobs/report", post(job_report))
-        .route("/v1/jobs/{id}", axum::routing::delete(job_remove))
+        .route("/v1/jobs/{id}", axum::routing::delete(job_remove).post(job_edit))
         .route("/v1/jobs/{id}/run", post(job_run))
         .route("/v1/chat/rooms", get(chat_rooms))
         .route("/v1/chat/messages", get(chat_messages))
@@ -455,6 +455,10 @@ async fn jobs(State(d): State<Arc<Daemon>>) -> Res<Vec<Job>> {
 
 async fn job_add(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(j): Json<crate::jobs::NewJob>) -> Res<Job> {
     user(d.job_add(&caller(&h), j))
+}
+
+async fn job_edit(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>, Json(j): Json<crate::jobs::NewJob>) -> Res<Job> {
+    user(d.job_edit(&caller(&h), &id, j))
 }
 
 async fn job_remove(State(d): State<Arc<Daemon>>, h: HeaderMap, Path(id): Path<String>) -> Res<Value> {

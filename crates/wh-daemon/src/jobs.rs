@@ -22,6 +22,7 @@ use wh_core::Author;
 
 const ADDED: &str = "job.added";
 const REMOVED: &str = "job.removed";
+const EDITED: &str = "job.edited";
 const REQUESTED: &str = "job.run.requested";
 const CLAIMED: &str = "job.run.claimed";
 const STARTED: &str = "job.run.started";
@@ -187,9 +188,15 @@ impl Daemon {
         for ev in events {
             let ts = wh_core::clock::id_ms(&ev.id).unwrap_or(0);
             match ev.kind.as_str() {
-                ADDED => {
+                ADDED | EDITED => {
                     let Ok(a) = ev.payload_as::<Added>() else { continue };
                     let j = a.job;
+                    // A change to a job that is gone changes nothing; one that stands keeps its age.
+                    let ts = match (ev.kind.as_str(), out.jobs.get(&a.id)) {
+                        (EDITED, None) => continue,
+                        (EDITED, Some(old)) => old.created_ms,
+                        _ => ts,
+                    };
                     out.jobs.insert(a.id.clone(), Job { id: a.id, kind: j.kind, name: j.name, repo: j.repo, instructions: j.instructions, agent: j.agent, machines: j.machines, budget_tokens: j.budget_tokens, min_interval_s: j.min_interval_s, when: j.when, created_ms: ts, ..Default::default() });
                 }
                 REMOVED => {
@@ -292,6 +299,14 @@ impl Daemon {
         if new.instructions.trim().is_empty() || new.repo.trim().is_empty() {
             bail!("a job needs a repository and instructions");
         }
+        self.job_settle(&mut new)?;
+        let id = new_id("J");
+        self.append(caller.author(), ADDED, &Added { id: id.clone(), job: new })?;
+        self.job(&id)
+    }
+
+    /// Check a job as a person wrote it and fill in what they left out.
+    fn job_settle(&self, new: &mut NewJob) -> Result<()> {
         new.machines = new.machines.iter().map(|m| self.machine_id(m)).collect::<Result<_>>()?;
         new.machines.dedup();
         match new.kind.as_str() {
@@ -320,9 +335,25 @@ impl Daemon {
         if new.name.trim().is_empty() {
             new.name = new.instructions.trim().chars().take(48).collect();
         }
-        let id = new_id("J");
-        self.append(caller.author(), ADDED, &Added { id: id.clone(), job: new })?;
-        self.job(&id)
+        Ok(())
+    }
+
+    /// Change a job's words, budget, timing or machine. Its runs so far stay with it.
+    pub fn job_edit(&self, caller: &Caller, id: &str, mut new: NewJob) -> Result<Job> {
+        self.human_only(caller, "change standing work")?;
+        let old = self.job(id)?;
+        if new.kind.is_empty() {
+            new.kind = old.kind.clone();
+        }
+        if new.kind != old.kind {
+            bail!("a job stays an idle job or a scheduled one; remove it and add the other kind");
+        }
+        if new.instructions.trim().is_empty() || new.repo.trim().is_empty() {
+            bail!("a job needs a repository and instructions");
+        }
+        self.job_settle(&mut new)?;
+        self.append(caller.author(), EDITED, &Added { id: old.id.clone(), job: new })?;
+        self.job(id)
     }
 
     pub fn job_remove(&self, caller: &Caller, id: &str) -> Result<()> {

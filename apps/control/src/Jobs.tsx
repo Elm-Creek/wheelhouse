@@ -37,6 +37,8 @@ function LastRun({ job, now }: { job: Job; now: number }) {
 }
 
 function JobRow({ job, fleet, onChanged, onError }: { job: Job; fleet: Fleet; onChanged: () => void; onError: (e: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const overBudget = /budget/i.test(`${job.runs[0]?.state ?? ""} ${job.runs[0]?.reason ?? ""}`);
   const [confirm, setConfirm] = useState(false);
   const now = fleet.now_ms;
   const running = job.runs[0] && !job.runs[0].ended_ms && job.runs[0].state !== "failed";
@@ -99,6 +101,7 @@ function JobRow({ job, fleet, onChanged, onError }: { job: Job; fleet: Fleet; on
         <button disabled={!!running} onClick={() => run()}>
           Run now
         </button>
+        <button onClick={() => setEditing(true)}>Edit</button>
         {job.kind === "schedule" &&
           others.map((m) => (
             <button key={m.id} disabled={!!running} onClick={() => run(m.id)}>
@@ -128,12 +131,22 @@ function JobRow({ job, fleet, onChanged, onError }: { job: Job; fleet: Fleet; on
           </button>
         )}
       </div>
+      {overBudget && !editing && (
+        <p className="muted small">
+          The last run stopped at its token budget of {job.budget_tokens.toLocaleString()}. <button className="quiet" onClick={() => setEditing(true)}>Raise the budget</button> and run it again.
+        </p>
+      )}
+      {editing && <NewJob fleet={fleet} job={job} onCancel={() => setEditing(false)} onDone={() => (setEditing(false), onChanged())} />}
     </li>
   );
 }
 
-function NewJob({ fleet, onDone, onCancel }: { fleet: Fleet; onDone: () => void; onCancel: () => void }) {
-  const [f, setF] = useState({ kind: "idle", name: "", repo: "", instructions: "", agent: "claude-code", machine: "", budget: 200, hours: 24, when: "daily 07:30" });
+function NewJob({ fleet, job, onDone, onCancel }: { fleet: Fleet; job?: Job; onDone: () => void; onCancel: () => void }) {
+  const [f, setF] = useState(
+    job
+      ? { kind: job.kind, name: job.name, repo: job.repo, instructions: job.instructions, agent: job.agent, machine: job.machines[0] ?? "", budget: job.budget_tokens / 1000, hours: job.min_interval_s / 3600 || 24, when: job.when || "daily 07:30" }
+      : { kind: "idle", name: "", repo: "", instructions: "", agent: "claude-code", machine: "", budget: 200, hours: 24, when: "daily 07:30" },
+  );
   const [error, setError] = useState("");
   const set = (k: keyof typeof f, v: string | number) => setF((x) => ({ ...x, [k]: v }));
   const submit = async (e: React.FormEvent) => {
@@ -141,7 +154,7 @@ function NewJob({ fleet, onDone, onCancel }: { fleet: Fleet; onDone: () => void;
     if (!f.repo.trim() || !f.instructions.trim()) return setError("Give the job a repository and instructions.");
     if (f.kind === "schedule" && !f.machine) return setError("Choose the machine this schedule belongs to.");
     try {
-      await post("/v1/jobs", {
+      await post(job ? `/v1/jobs/${job.id}` : "/v1/jobs", {
         kind: f.kind,
         name: f.name.trim(),
         repo: f.repo.trim(),
@@ -154,14 +167,14 @@ function NewJob({ fleet, onDone, onCancel }: { fleet: Fleet; onDone: () => void;
       });
       onDone();
     } catch (err) {
-      setError(`Can't add the job: ${message(err)}`);
+      setError(`Can't ${job ? "save" : "add"} the job: ${message(err)}`);
     }
   };
   const agents = [...new Set(fleet.machines.flatMap((m) => m.agents))];
   return (
     <form className="card new-job" onSubmit={submit}>
-      <h2>New job</h2>
-      <fieldset>
+      <h2>{job ? `Change ${job.name}` : "New job"}</h2>
+      <fieldset hidden={!!job}>
         <legend>When it runs</legend>
         <label className="check">
           <input type="radio" name="kind" checked={f.kind === "idle"} onChange={() => set("kind", "idle")} /> When a machine is idle
@@ -226,7 +239,7 @@ function NewJob({ fleet, onDone, onCancel }: { fleet: Fleet; onDone: () => void;
         </p>
       )}
       <div className="actions">
-        <button className="primary">Add job</button>
+        <button className="primary">{job ? "Save changes" : "Add job"}</button>
         <button type="button" onClick={onCancel}>
           Cancel
         </button>

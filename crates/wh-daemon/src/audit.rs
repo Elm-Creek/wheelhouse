@@ -184,6 +184,7 @@ fn describe(ev: &Event, names: &HashMap<String, String>) -> Option<(&'static str
         "handoff.failed" => ("handoff", format!("handoff failed: {}", clip(&s("error"), 200))),
         "chat.posted" => ("chat", format!("said in {}: {}", if s("room").starts_with("dm:") { "a direct message".to_string() } else { s("room") }, clip(&s("body"), 200))),
         "job.added" => ("job", format!("added job \"{}\"", s("name"))),
+        "job.edited" => ("job", format!("changed job \"{}\": budget {} tokens", s("name"), p["budget_tokens"].as_u64().unwrap_or(0))),
         "job.removed" => ("job", format!("removed job {}", name(&[s("job"), s("id")].concat()))),
         "job.run.started" => ("job", format!("job {} started", name(str_of(p, "run")))),
         "job.run.finished" => ("job", format!("job {} {}{}", name(str_of(p, "run")), s("state"), if s("reason").is_empty() { String::new() } else { format!(" ({})", s("reason")) })),

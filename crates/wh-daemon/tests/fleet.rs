@@ -1413,3 +1413,20 @@ async fn a_removed_machine_is_reset_and_joins_again_as_a_new_one() {
     assert!(robin.d().initialized());
     stop(vec![batman, alfred, robin]).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_is_changed_in_place_and_keeps_its_runs() {
+    let a = node("a").await;
+    a.d().init_fleet("test").unwrap();
+    let job = a.d().job_add(&Caller::human(), idle_job(1000)).unwrap();
+    let change = wh_daemon::jobs::NewJob { budget_tokens: 5000, instructions: "List outdated dependencies and open a task for each.".into(), ..idle_job(0) };
+    assert!(a.d().job_edit(&agent_on(&a, "block:x#1", "/tmp"), &job.id, change.clone()).is_err(), "an agent cannot change standing work");
+    assert!(a.d().job_edit(&Caller::human(), &job.id, wh_daemon::jobs::NewJob { kind: "schedule".into(), ..change.clone() }).is_err());
+    let after = a.d().job_edit(&Caller::human(), &job.id, change.clone()).unwrap();
+    assert_eq!((after.id.as_str(), after.budget_tokens, after.created_ms), (job.id.as_str(), 5000, job.created_ms));
+    assert!(after.instructions.ends_with("each."));
+    assert_eq!(a.d().jobs().unwrap().len(), 1);
+    a.d().job_remove(&Caller::human(), &job.id).unwrap();
+    assert!(a.d().job_edit(&Caller::human(), &job.id, change).is_err());
+    stop(vec![a]).await;
+}
