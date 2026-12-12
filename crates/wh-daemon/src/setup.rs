@@ -48,7 +48,8 @@ pub struct Facts {
     pub members: u32,
     pub removed: bool,
     pub agents: Vec<String>,
-    pub rex_found: bool,
+    /// The session layer in use: "rex", "tmux" or "none".
+    pub sessions: String,
     pub notify: bool,
 }
 
@@ -75,10 +76,10 @@ pub fn checks(f: &Facts) -> Vec<Check> {
     } else {
         Check::new("agents", "Agents", "ok", format!("Found {}.", f.agents.join(" and ")), "")
     });
-    out.push(if f.rex_found {
-        Check::new("sessions", "Live sessions", "ok", "Rex was found, so sessions can be listed, started and watched.", "")
-    } else {
-        Check::new("sessions", "Live sessions", "optional", "Rex was not found. Tasks, chat, memory, usage and drift work without it; listing, starting and watching sessions do not.", "Install Rex to get live sessions on this machine")
+    out.push(match f.sessions.as_str() {
+        "rex" => Check::new("sessions", "Live sessions", "ok", "Through Rex: sessions can be listed, started, watched and typed into.", ""),
+        "tmux" => Check::new("sessions", "Live sessions", "ok", "Through tmux: agents running in tmux panes can be listed, started, watched and typed into. tmux cannot tell that an agent is waiting on you, so those sessions show as working or idle.", ""),
+        _ => Check::new("sessions", "Live sessions", "optional", "Neither Rex nor tmux was found. Tasks, chat, memory, usage and drift work without them; listing, starting and watching sessions do not.", "Install tmux or Rex, run your agents inside it, then run: wheelhouse restart"),
     });
     out.push(if f.notify {
         Check::new(
@@ -129,7 +130,7 @@ impl Daemon {
                 .unwrap_or(0),
             removed: self.store.meta_get("removed").ok().flatten().is_some(),
             agents,
-            rex_found: wh_adapters::find_program("rex").is_some(),
+            sessions: self.sessions.name().to_string(),
             notify: !self.cfg.notify_url.is_empty(),
         }
     }
@@ -214,7 +215,7 @@ mod tests {
             private_network: true,
             fleet_name: Some("Lab".into()),
             members: 2,
-            rex_found: true,
+            sessions: "tmux".into(),
             notify: true,
             agents: vec!["Codex".into()],
             ..Default::default()

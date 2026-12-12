@@ -41,7 +41,7 @@ This repository is at milestone 6.
 | `crates/wh-core` | Machine keys, hybrid-logical-clock ids, signed hash-chained events, API types |
 | `crates/wh-eventlog` | The encrypted local database (SQLCipher) |
 | `crates/wh-sync` | Fleet membership and the sync protocol, with no transport |
-| `crates/wh-adapters` | Rex (sessions), Tailscale (network), keychain, machine metrics |
+| `crates/wh-adapters` | Rex and tmux (sessions), Tailscale (network), keychain, machine metrics |
 | `crates/wh-daemon` | `wheelhoused`: local API on a Unix socket, peer API on the private network |
 | `crates/wh-client` | Rust client for the local API, shared by the CLI and the desktop app |
 | `crates/wh-tasks` | Task state, computed from the task entries in the log |
@@ -131,8 +131,19 @@ wheelhouse schedule add --on robin --when "daily 07:30" --repo app "Review yeste
 wheelhouse schedule list
 ```
 
-Each machine needs Tailscale connected. Rex is optional; without it a machine
-reports metrics but no sessions.
+Each machine needs Tailscale connected. Live sessions (listing, starting,
+watching and typing into agents) need a session layer: Rex if it is
+installed, otherwise tmux. With neither, a machine still reports metrics,
+usage, drift and keys and syncs tasks, chat and memory. `sessions = "rex"`,
+`"tmux"` or `"none"` in `config.toml` picks one; the default, `"auto"`,
+prefers Rex.
+
+With tmux, a session is an agent running in a tmux pane, and Wheelhouse
+starts new ones as windows (in a session named `wheelhouse` when no tmux
+server is running). tmux knows nothing about what an agent is doing, so such
+a session shows as working while its pane produced output in the last few
+seconds and idle otherwise, never as waiting. Permission requests from
+Claude Code still reach Needs you, because they come through its hooks.
 
 ## Develop
 

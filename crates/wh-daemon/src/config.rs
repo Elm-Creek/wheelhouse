@@ -82,7 +82,7 @@ pub struct Config {
     pub port: u16,
     /// "keychain" or "file".
     pub keystore: String,
-    /// "rex" or "none".
+    /// "auto" (Rex if it is installed, else tmux), "rex", "tmux" or "none".
     pub sessions: String,
     /// "tailscale" or "fixed".
     pub network: String,
@@ -195,7 +195,7 @@ impl Config {
             listen: None,
             port: wh_core::paths::DEFAULT_PORT,
             keystore: wh_adapters::keystore::default_kind().to_string(),
-            sessions: "rex".into(),
+            sessions: "auto".into(),
             network: "tailscale".into(),
             repos_dir: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Code"),
             apps: vec!["tasks".into(), "control".into()],

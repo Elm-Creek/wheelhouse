@@ -39,7 +39,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use wh_adapters::keystore;
 use wh_adapters::network::{Fixed, Network, Tailscale};
-use wh_adapters::sessions::{NoSessions, Rex, SessionAdapter};
+use wh_adapters::sessions::{NoSessions, Rex, SessionAdapter, Tmux};
 use wh_core::{Author, Clock, EphEntry, Event, MachineKey};
 use wh_eventlog::Store;
 use wh_sync::Members;
@@ -226,14 +226,22 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     };
     let sessions: Arc<dyn SessionAdapter> = match over.sessions {
         Some(s) => s,
-        None if cfg.sessions == "rex" => match Rex::detect() {
-            Some(r) => Arc::new(r),
-            None => {
-                tracing::warn!("rex is not installed; this machine will report no sessions");
+        None => {
+            let rex = || Rex::detect().map(|r| Arc::new(r) as Arc<dyn SessionAdapter>);
+            let tmux = || Tmux::detect().map(|t| Arc::new(t) as Arc<dyn SessionAdapter>);
+            let found = match cfg.sessions.as_str() {
+                "auto" => rex().or_else(tmux),
+                "rex" => rex(),
+                "tmux" => tmux(),
+                _ => None,
+            };
+            found.unwrap_or_else(|| {
+                if cfg.sessions != "none" {
+                    tracing::warn!("no session layer was found (sessions = \"{}\"); this machine will report no sessions", cfg.sessions);
+                }
                 Arc::new(NoSessions)
-            }
-        },
-        None => Arc::new(NoSessions),
+            })
+        }
     };
 
     let want = match cfg.listen {

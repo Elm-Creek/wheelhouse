@@ -54,9 +54,13 @@ impl Identity {
             let (ppid, args) = line.split_once(char::is_whitespace)?;
             let argv0 = args.trim().split_whitespace().next().unwrap_or("");
             if let Some(agent) = wh_core::agent_type(argv0) {
+                let tmux = std::env::var("TMUX_PANE").ok().and_then(|p| p.strip_prefix('%').map(|n| format!("tmux:{n}")));
                 let session = match std::env::var("REX_BLOCK") {
                     Ok(block) if !block.is_empty() => format!("{block}#{pid}"),
-                    _ => format!("pid:{pid}"),
+                    _ => match tmux {
+                        Some(pane) => format!("{pane}#{pid}"),
+                        None => format!("pid:{pid}"),
+                    },
                 };
                 return Some(Self { session, agent: agent.to_string() });
             }

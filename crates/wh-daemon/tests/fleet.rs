@@ -1535,8 +1535,10 @@ async fn a_backup_holds_the_whole_log_and_restores_only_what_checks_out() {
     let t = batman.d().task_create(&h, new_task("Keep me")).await.unwrap();
     until("the task everywhere", Duration::from_secs(5), || robin.d().task(&t.id).is_ok()).await;
     assert!(batman.d().backup(&agent_on(&batman, "block:x#1", "/tmp"), "").is_err(), "an agent cannot copy the log out");
+    // Other machines' entries keep arriving, so the log may grow while it is written out.
+    let before = batman.d().store.count().unwrap();
     let info = batman.d().backup(&h, "").unwrap();
-    assert_eq!(info.events, batman.d().store.count().unwrap());
+    assert!(info.events >= before && info.events <= batman.d().store.count().unwrap(), "{} of {before}", info.events);
     assert_eq!(batman.d().backups()[0].path, info.path);
     #[cfg(unix)]
     {
