@@ -384,7 +384,7 @@ mod tests {
             assert!(!out.contains(must_not), "{input} -> {out}");
             assert!(out.contains(must), "{input} -> {out}");
         }
-        for plain in ["cargo test -p wh-daemon --test fleet", "git commit -m 'Add the audit timeline'", "ls -la /Users/chris/Code/wheelhouse/crates/wh-daemon/src", "npm install --save-dev typescript@5.4.2", "git checkout 5edbeac", "rm -rf node_modules/.cache/babel-loader"] {
+        for plain in ["cargo test -p wh-daemon --test fleet", "git commit -m 'Add the audit timeline'", "ls -la /Users/alex/Code/wheelhouse/crates/wh-daemon/src", "npm install --save-dev typescript@5.4.2", "git checkout 5edbeac", "rm -rf node_modules/.cache/babel-loader"] {
             assert_eq!(redact(plain), plain);
         }
     }

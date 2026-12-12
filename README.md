@@ -425,3 +425,7 @@ the action, and check the password with `unix_chkpwd`. With no screen session
 or no dialog program the action is refused; route that machine's questions to
 one you sit at with `wheelhouse confirm here <machine>`. This path is covered
 by unit tests of its logic only; it has not been run on a Linux machine.
+
+## Licence
+
+Apache License 2.0. See [LICENSE](LICENSE).

@@ -1256,7 +1256,7 @@ mod tests {
             hex::encode(wh_core::random_bytes::<4>())
         ));
         let mut hashes = Vec::new();
-        for user in ["chris", "wavrin"] {
+        for user in ["alex", "sam"] {
             let home = base.join(user);
             std::fs::create_dir_all(home.join(".claude/skills/deploy/scripts")).unwrap();
             std::fs::write(

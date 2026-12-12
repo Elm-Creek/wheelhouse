@@ -2,6 +2,7 @@
 name = "wh-core"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
 
 [dependencies]
 ed25519-dalek = "3.0.0"
