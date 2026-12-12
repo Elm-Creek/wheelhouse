@@ -273,3 +273,45 @@ form.inline input {
   padding: 0;
 }
 }
+
+/* ---- due days, waiting, dragging, selecting ---- */
+.column.drop-here {
+  outline: 2px dashed var(--wh-primary);
+  outline-offset: -2px;
+}
+.task-card[draggable="true"] {
+  cursor: grab;
+}
+li.pickable {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: start;
+}
+li.pickable > input {
+  margin-top: 14px;
+  width: 18px;
+  height: 18px;
+}
+.bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: var(--wh-surface);
+  border: 1px solid var(--wh-line);
+  border-radius: 10px;
+}
+.bulk label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.detail-plan {
+  margin: 0;
+}
+form.plan {
+  align-items: end;
+}

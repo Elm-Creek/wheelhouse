@@ -285,6 +285,18 @@ pub struct Task {
     pub lapsed_agent: String,
     #[serde(default)]
     pub lapsed_claim: String,
+    /// The day it is due, as YYYY-MM-DD, or empty.
+    #[serde(default)]
+    pub due: String,
+    /// Tasks that must be done before this one is started.
+    #[serde(default)]
+    pub after: Vec<String>,
+    /// Set by the daemon when serving: those of `after` that are not done yet.
+    #[serde(default)]
+    pub blocked_by: Vec<String>,
+    /// Set by the daemon when serving: open, and its due day has passed.
+    #[serde(default)]
+    pub overdue: bool,
     pub created_by: String,
     pub created_ms: u64,
     pub updated_ms: u64,

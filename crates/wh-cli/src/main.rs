@@ -408,6 +408,12 @@ enum TaskCmd {
         /// If the machine working on it goes offline, let another machine pick it up without asking.
         #[arg(long)]
         auto_reassign: bool,
+        /// The day it is due, as YYYY-MM-DD.
+        #[arg(long)]
+        due: Option<String>,
+        /// A task that must be done first. Repeat for several.
+        #[arg(long)]
+        after: Vec<String>,
     },
     Claim { id: String },
     Release { id: String },
@@ -438,6 +444,12 @@ enum TaskCmd {
         /// Whether another machine may pick it up if its machine goes offline: true or false.
         #[arg(long)]
         auto_reassign: Option<bool>,
+        /// The day it is due, as YYYY-MM-DD; "" clears it.
+        #[arg(long)]
+        due: Option<String>,
+        /// A task that must be done first. Repeat for several; "" clears them.
+        #[arg(long)]
+        after: Vec<String>,
     },
     /// Delete a task. Only the human can.
     Delete { id: String },
@@ -947,7 +959,7 @@ async fn task(c: &Client, cmd: TaskCmd, json: bool) -> Result<()> {
             }
         }
         TaskCmd::Get { id } => show(c.get(&format!("/v1/tasks/{}", tasks::enc(&id))).await?, names, true)?,
-        TaskCmd::Create { title, description, repo, priority, tags, parent, backlog, url, auto_reassign } => {
+        TaskCmd::Create { title, description, repo, priority, tags, parent, backlog, url, auto_reassign, due, after } => {
             if title.is_none() && url.is_none() {
                 bail!("give a title, or --url to create the task from a ticket");
             }
@@ -955,6 +967,7 @@ async fn task(c: &Client, cmd: TaskCmd, json: bool) -> Result<()> {
                 "title": title.unwrap_or_default(), "description": description, "repo": repo.unwrap_or_else(tasks::current_repo),
                 "priority": priority, "tags": if tags.is_empty() { None } else { Some(tags) }, "parent": parent,
                 "status": if backlog { Some("backlog") } else { None }, "url": url, "auto_reassign": if auto_reassign { Some(true) } else { None },
+                "due": due, "after": if after.is_empty() { None } else { Some(after) },
             });
             show(c.post("/v1/tasks", &body).await?, names, false)?
         }
@@ -962,8 +975,8 @@ async fn task(c: &Client, cmd: TaskCmd, json: bool) -> Result<()> {
         TaskCmd::Release { id } => show(tasks::act(c, &id, "release", json!({})).await?, names, false)?,
         TaskCmd::Complete { id, summary, failed } => show(tasks::act(c, &id, "complete", json!({"summary": summary, "failed": failed})).await?, names, false)?,
         TaskCmd::Comment { id, body } => show(tasks::act(c, &id, "comment", json!({"body": body})).await?, names, false)?,
-        TaskCmd::Update { id, status, title, description, repo, priority, parent, auto_reassign } => {
-            show(tasks::act(c, &id, "update", json!({"status": status, "title": title, "description": description, "repo": repo, "priority": priority, "parent": parent, "auto_reassign": auto_reassign})).await?, names, false)?
+        TaskCmd::Update { id, status, title, description, repo, priority, parent, auto_reassign, due, after } => {
+            show(tasks::act(c, &id, "update", json!({"status": status, "title": title, "description": description, "repo": repo, "priority": priority, "parent": parent, "auto_reassign": auto_reassign, "due": due, "after": if after.is_empty() { None } else { Some(after) }})).await?, names, false)?
         }
         TaskCmd::Delete { id } => {
             let _: serde_json::Value = c.delete(&format!("/v1/tasks/{}", tasks::enc(&id))).await?;

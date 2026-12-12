@@ -1430,3 +1430,33 @@ async fn a_job_is_changed_in_place_and_keeps_its_runs() {
     assert!(a.d().job_edit(&Caller::human(), &job.id, change).is_err());
     stop(vec![a]).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_waits_for_another_and_carries_a_due_day() {
+    use wh_tasks::Fields;
+    let a = node("a").await;
+    a.d().init_fleet("test").unwrap();
+    let h = Caller::human();
+    let first = a.d().task_create(&h, new_task("Design the schema")).await.unwrap();
+    let mut second = new_task("Write the migration");
+    second.fields.after = Some(vec![first.id.to_lowercase()]);
+    second.fields.due = Some("2020-01-31".into());
+    let second = a.d().task_create(&h, second).await.unwrap();
+    assert_eq!((second.blocked_by.clone(), second.overdue), (vec![first.id.clone()], true));
+    assert!(a.d().task_update(&h, &first.id, Fields { after: Some(vec![second.id.clone()]), ..Default::default() }).is_err(), "no circles");
+    assert!(a.d().task_update(&h, &first.id, Fields { after: Some(vec![first.id.clone()]), ..Default::default() }).is_err());
+    assert!(a.d().task_update(&h, &first.id, Fields { due: Some("next week".into()), ..Default::default() }).is_err());
+    assert!(a.d().task_update(&h, &first.id, Fields { after: Some(vec!["T-nope".into()]), ..Default::default() }).is_err());
+    let agent = agent_on(&a, "block:x#1", "/tmp");
+    let free = a.d().tasks(&agent, &wh_daemon::tasks::Filter { available: true, ..Default::default() }).unwrap();
+    assert_eq!(free.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec![first.id.as_str()], "a waiting task is not offered");
+    assert!(a.d().task_claim(&agent, &second.id).await.unwrap_err().to_string().contains("waits for"));
+    a.d().task_claim(&agent, &first.id).await.unwrap();
+    a.d().task_complete(&agent, &first.id, "done", false).await.unwrap();
+    a.d().task_update(&h, &first.id, Fields { status: Some("done".into()), ..Default::default() }).unwrap();
+    assert!(a.d().task(&second.id).unwrap().blocked_by.is_empty());
+    a.d().task_claim(&agent, &second.id).await.unwrap();
+    let cleared = a.d().task_update(&agent, &second.id, Fields { due: Some(String::new()), after: Some(vec![]), ..Default::default() }).unwrap();
+    assert!(cleared.due.is_empty() && cleared.after.is_empty() && !cleared.overdue);
+    stop(vec![a]).await;
+}

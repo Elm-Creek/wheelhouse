@@ -111,6 +111,10 @@ export interface Task {
   summary: string;
   handoff_note: string;
   auto_reassign: boolean;
+  due: string;
+  after: string[];
+  blocked_by: string[];
+  overdue: boolean;
   created_ms: number;
   updated_ms: number;
   mismatch: string;

@@ -95,24 +95,62 @@ impl Daemon {
         let want = id.trim().to_lowercase();
         let want = if want.starts_with("t-") { format!("T-{}", &want[2..]) } else { format!("T-{want}") };
         if let Some(t) = board.tasks.get(&want) {
-            return Ok(self.decorate(t.clone()));
+            return Ok(self.decorate(t.clone(), &board));
         }
         let mut hits = board.tasks.values().filter(|t| t.id.starts_with(&want));
         match (hits.next(), hits.next()) {
-            (Some(t), None) => Ok(self.decorate(t.clone())),
+            (Some(t), None) => Ok(self.decorate(t.clone(), &board)),
             (None, _) => bail!("no task {id}"),
             _ => bail!("{id} matches more than one task; give more of the id"),
         }
     }
 
     /// Fill in what is computed at read time.
-    fn decorate(&self, mut t: Task) -> Task {
+    fn decorate(&self, mut t: Task, board: &wh_tasks::Board) -> Task {
         if !matches!(t.status.as_str(), "done" | "failed") {
             if let Some(l) = t.links.iter().find(|l| links::is_closed(&l.status)) {
                 t.mismatch = format!("{} is {} outside, but this task is still {}", if l.reference.is_empty() { &l.url } else { &l.reference }, l.status, t.status.replace('_', " "));
             }
+            // A task waits only on tasks that still exist and are not done.
+            t.blocked_by = t.after.iter().filter(|a| board.tasks.get(*a).is_some_and(|x| x.status != "done")).cloned().collect();
+            t.overdue = !t.due.is_empty() && t.due.as_str() < chrono::Local::now().format("%Y-%m-%d").to_string().as_str();
         }
         t
+    }
+
+    /// Check the due day and the tasks to wait for, as a person or agent wrote them.
+    fn settle_fields(&self, id: &str, f: &mut Fields) -> Result<()> {
+        if let Some(d) = f.due.as_mut() {
+            *d = d.trim().to_string();
+            if !d.is_empty() && chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_err() {
+                bail!("write the due day as YYYY-MM-DD, for example 2026-12-24");
+            }
+        }
+        if let Some(after) = f.after.as_mut() {
+            let board = self.board()?;
+            let mut ids = Vec::new();
+            for a in after.iter().map(|a| a.trim()).filter(|a| !a.is_empty()) {
+                let t = board.tasks.get(a).or_else(|| board.tasks.values().find(|t| t.id.eq_ignore_ascii_case(a))).ok_or_else(|| anyhow!("no task {a} to wait for"))?;
+                if t.id == id {
+                    bail!("a task cannot wait for itself");
+                }
+                // Following what that task waits for must never lead back here.
+                let (mut seen, mut todo) = (std::collections::HashSet::new(), vec![t.id.clone()]);
+                while let Some(x) = todo.pop() {
+                    if x == id {
+                        bail!("{} already waits for {id}, so {id} cannot wait for it", t.id);
+                    }
+                    if seen.insert(x.clone()) {
+                        todo.extend(board.tasks.get(&x).map(|t| t.after.clone()).unwrap_or_default());
+                    }
+                }
+                if !ids.contains(&t.id) {
+                    ids.push(t.id.clone());
+                }
+            }
+            *after = ids;
+        }
+        Ok(())
     }
 
     pub fn tasks(&self, caller: &Caller, f: &Filter) -> Result<Vec<Task>> {
@@ -130,9 +168,9 @@ impl Daemon {
             .filter(|t| f.repo.as_ref().is_none_or(|r| r.eq_ignore_ascii_case(&t.repo)))
             .filter(|t| machine.as_ref().is_none_or(|m| &t.machine == m))
             .filter(|t| !f.mine || t.owner.as_ref().is_some_and(|o| o.machine == self.id && caller.session.as_ref().is_some_and(|s| wh_tasks::same_session(s, &o.session))))
-            .filter(|t| !f.available || (t.status == "ready" && cannot_take(t, &me).is_none()))
             .cloned()
-            .map(|t| self.decorate(t))
+            .map(|t| self.decorate(t, &board))
+            .filter(|t| !f.available || (t.status == "ready" && t.blocked_by.is_empty() && cannot_take(t, &me).is_none()))
             .collect();
         out.sort_by(|a, b| (a.priority, a.created_ms).cmp(&(b.priority, b.created_ms)));
         Ok(out)
@@ -227,6 +265,7 @@ impl Daemon {
         if req.title.trim().is_empty() {
             bail!("a task needs a title");
         }
+        self.settle_fields("", &mut req.fields)?;
         if let Some(s) = &req.fields.status {
             if !matches!(s.as_str(), "backlog" | "ready") {
                 bail!("a new task starts as backlog or ready");
@@ -259,6 +298,9 @@ impl Daemon {
             bail!("{} is {} and cannot be claimed", t.id, t.status.replace('_', " "));
         }
         if caller.session.is_some() {
+            if !t.blocked_by.is_empty() {
+                bail!("{} waits for {} to be done first", t.id, t.blocked_by.join(", "));
+            }
             if let Some(why) = cannot_take(&t, &self.self_heartbeat()) {
                 bail!("this machine cannot take {}: {why}", t.id);
             }
@@ -298,6 +340,7 @@ impl Daemon {
 
     pub fn task_update(&self, caller: &Caller, id: &str, mut fields: Fields) -> Result<Task> {
         let t = self.task(id)?;
+        self.settle_fields(&t.id, &mut fields)?;
         if let Some(s) = fields.status.take() {
             let s = s.trim().to_lowercase().replace(['-', ' '], "_");
             if !wh_core::api::TASK_STATUSES.contains(&s.as_str()) {

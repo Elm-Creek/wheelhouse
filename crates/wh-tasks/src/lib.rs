@@ -43,6 +43,12 @@ pub struct Fields {
     pub parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_reassign: Option<bool>,
+    /// YYYY-MM-DD; empty clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
+    /// Ids of tasks to finish first; empty clears them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -167,6 +173,12 @@ impl Board {
         }
         if let Some(v) = f.auto_reassign {
             task.auto_reassign = v;
+        }
+        if let Some(v) = f.due {
+            task.due = v;
+        }
+        if let Some(v) = f.after {
+            task.after = v;
         }
         if let Some(s) = f.status {
             if TASK_STATUSES.contains(&s.as_str()) && s != "claimed" {
