@@ -1355,3 +1355,28 @@ async fn the_human_starts_reads_and_stops_a_session_on_another_machine() {
     assert_eq!(robin.sessions.stopped.lock().unwrap().len(), 1);
     stop(vec![batman, alfred, robin]).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn settings_are_written_to_the_config_file_without_losing_other_lines() {
+    let a = node("a").await;
+    a.d().init_fleet("test").unwrap();
+    let path = a.home.join("config.toml");
+    std::fs::write(&path, "port = 47999\n[agent_args]\ncodex = [\"--full-auto\"]\n").unwrap();
+    let mut s = a.d().settings();
+    s.alert_waiting_minutes = 3;
+    (s.idle_cpu, s.idle_minutes) = (20.0, 10);
+    s.notify_kind = "ntfy".into();
+    s.notify_url = "https://ntfy.example/topic".into();
+    s.repos_dir = a.home.display().to_string();
+    assert!(a.d().settings_set(&agent_on(&a, "block:x#1", "/tmp"), &s).is_err(), "an agent cannot change settings");
+    a.d().settings_set(&Caller::human(), &s).unwrap();
+    let cfg = Config::load(&a.home).unwrap();
+    assert_eq!(cfg.alert_waiting, Duration::from_secs(180));
+    assert_eq!((cfg.notify_kind.as_str(), cfg.port), ("ntfy", 47999));
+    assert_eq!(cfg.agent_args["codex"], vec!["--full-auto".to_string()]);
+    s.notify_url = "http://plain.example".into();
+    assert!(a.d().settings_set(&Caller::human(), &s).is_err());
+    s.repos_dir = "/no/such/folder".into();
+    assert!(a.d().settings_set(&Caller::human(), &s).is_err());
+    stop(vec![a]).await;
+}

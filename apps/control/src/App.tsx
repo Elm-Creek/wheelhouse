@@ -8,6 +8,7 @@ import { Join, Network } from "./Network";
 import { Memory } from "./Memory";
 import { Inbox, useInbox } from "./Inbox";
 import { SessionView, StartSession } from "./Sessions";
+import { Settings } from "./Settings";
 import { Jobs } from "./Jobs";
 import { Tasks } from "./Tasks";
 import { Alerts, Timeline, Usage, count, total } from "./Ops";
@@ -36,7 +37,7 @@ const STATE_ORDER: SessionState[] = ["working", "waiting", "done", "failed", "id
 const GROUPS = [
   { name: "Fleet", tabs: [["fleet", "Machines"], ["usage", "Tokens and quota"], ["alerts", "Alerts"], ["timeline", "Timeline"]] },
   { name: "Work", tabs: [["tasks", "Tasks"], ["chat", "Chat"], ["memory", "Memory"], ["jobs", "Queue and schedules"]] },
-  { name: "Setup", tabs: [["drift", "Drift"], ["keys", "Keys"], ["previews", "Preview links"]] },
+  { name: "Setup", tabs: [["drift", "Drift"], ["keys", "Keys"], ["previews", "Preview links"], ["settings", "Settings"]] },
 ] as const;
 type Tab = (typeof GROUPS)[number]["tabs"][number][0] | "needs";
 const TABS: readonly string[] = ["needs", ...GROUPS.flatMap((g) => g.tabs.map((t) => t[0]))];
@@ -461,6 +462,7 @@ export function App() {
       {machines.length > 0 && tab === "timeline" && <Timeline fleet={fleet!} />}
       {machines.length > 0 && tab === "chat" && <Chat fleet={fleet!} room={chatRoom} />}
       {machines.length > 0 && tab === "needs" && !SOLO_TASKS && <Inbox fleet={fleet!} inbox={inbox} go={(t, room) => (room && setChatRoom(room), setTab(t))} />}
+      {machines.length > 0 && tab === "settings" && <Settings fleet={fleet!} />}
       {machines.length > 0 && tab === "memory" && <Memory fleet={fleet!} />}
       {machines.length > 0 && tab === "jobs" && <Jobs fleet={fleet!} />}
 

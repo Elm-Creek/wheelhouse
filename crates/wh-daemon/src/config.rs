@@ -181,6 +181,11 @@ fn builtin_prices() -> Vec<(String, [f64; 4])> {
 }
 
 impl Config {
+    /// Whether `text` would load as a config file.
+    pub fn check(text: &str) -> anyhow::Result<()> {
+        toml::from_str::<FileConfig>(text).map(|_| ()).map_err(|e| anyhow::anyhow!("{e}"))
+    }
+
     pub fn defaults(home: &Path) -> Self {
         Self {
             home: home.to_path_buf(),

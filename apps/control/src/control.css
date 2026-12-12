@@ -764,3 +764,30 @@ pre.screen {
   line-height: 1.4;
   white-space: pre;
 }
+
+/* ---- settings ---- */
+.settings {
+  display: grid;
+  gap: 12px;
+  max-width: 880px;
+}
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--wh-line);
+}
+.settings .grow {
+  flex: 1 1 280px;
+}
+.settings input:not([type="checkbox"]),
+.settings select {
+  width: 100%;
+}
+.tag button.quiet {
+  min-height: 0;
+  padding: 0 2px;
+}

@@ -123,3 +123,88 @@ impl Daemon {
         }
     }
 }
+
+/// The settings of this machine a person changes, as its config file holds them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Settings {
+    pub repos_dir: String,
+    pub idle_minutes: u64,
+    pub idle_cpu: f32,
+    pub alert_waiting_minutes: u64,
+    pub desktop_notify: bool,
+    /// "", "ntfy", "pushover" or "webhook".
+    pub notify_kind: String,
+    pub notify_url: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub machine: String,
+    #[serde(default)]
+    pub file: String,
+}
+
+impl Daemon {
+    pub fn settings(&self) -> Settings {
+        Settings {
+            repos_dir: self.cfg.repos_dir.display().to_string(),
+            idle_minutes: self.cfg.timing.idle_for.as_secs() / 60,
+            idle_cpu: self.cfg.idle_cpu,
+            alert_waiting_minutes: self.cfg.alert_waiting.as_secs() / 60,
+            desktop_notify: self.cfg.desktop_notify,
+            notify_kind: self.cfg.notify_kind.clone(),
+            notify_url: self.cfg.notify_url.clone(),
+            tags: self.tags(),
+            machine: self.name.clone(),
+            file: wh_core::paths::config(&self.cfg.home).display().to_string(),
+        }
+    }
+
+    /// Write this machine's settings to its config file, keeping every line of
+    /// the file this page does not own. They take effect when the daemon restarts.
+    pub fn settings_set(&self, caller: &Caller, s: &Settings) -> Result<()> {
+        self.human(caller, "change this machine's settings", false)?;
+        if !std::path::Path::new(&s.repos_dir).is_dir() {
+            bail!("{} is not a folder on {}", s.repos_dir, self.name);
+        }
+        if !["", "ntfy", "pushover", "webhook"].contains(&s.notify_kind.as_str()) {
+            bail!("phone notifications go through ntfy, pushover or a webhook");
+        }
+        if matches!(s.notify_kind.as_str(), "ntfy" | "webhook") && !s.notify_url.starts_with("https://") {
+            bail!("the notification address must start with https://");
+        }
+        if !(1.0..=100.0).contains(&s.idle_cpu) || s.idle_minutes == 0 || s.alert_waiting_minutes == 0 {
+            bail!("the times must be at least one minute, and the processor limit between 1 and 100");
+        }
+        let path = wh_core::paths::config(&self.cfg.home);
+        let mut t: toml::Table = match std::fs::read_to_string(&path) {
+            Ok(text) => text.parse().with_context(|| format!("reading {}", path.display()))?,
+            Err(_) => toml::Table::new(),
+        };
+        t.insert("repos_dir".into(), s.repos_dir.clone().into());
+        t.insert("idle_minutes".into(), (s.idle_minutes as i64).into());
+        t.insert("idle_cpu".into(), (s.idle_cpu as f64).into());
+        t.insert("alert_waiting_minutes".into(), (s.alert_waiting_minutes as i64).into());
+        t.insert("desktop_notify".into(), s.desktop_notify.into());
+        if s.notify_kind.is_empty() {
+            t.remove("notify");
+        } else {
+            let mut n = toml::Table::new();
+            n.insert("kind".into(), s.notify_kind.clone().into());
+            if !s.notify_url.is_empty() {
+                n.insert("url".into(), s.notify_url.clone().into());
+            }
+            t.insert("notify".into(), n.into());
+        }
+        let text = toml::to_string(&t)?;
+        // Never leave a file the daemon cannot start from.
+        let tmp = path.with_extension("toml.new");
+        std::fs::write(&tmp, &text)?;
+        let check = crate::config::Config::check(&text);
+        if let Err(e) = check {
+            let _ = std::fs::remove_file(&tmp);
+            bail!("those settings would not load: {e}");
+        }
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    }
+}
