@@ -49,7 +49,8 @@ computers signed in to Tailscale as you are listed. Finding a machine admits
 nothing: it still joins with a one-time code, which the Machines tab makes
 with "Add to this fleet" and the new machine's app takes in its
 first screen. `wheelhouse remove <machine>` or "Remove from fleet…" takes
-one out; a removed machine cannot rejoin yet.
+one out. A removed machine rejoins after `wheelhouse reset` on it, which
+gives it a new identity and an empty log, and then a new pairing code.
 
 The app has a sidebar with three groups (Fleet, Work, Setup) and a Dark /
 Light switch at its foot; the colours are the tokens in
@@ -298,8 +299,8 @@ machine cannot be reached the question falls back to the other's own screen.
 Otherwise the question appears on the machine whose daemon received the request. An
 action for another machine is confirmed where you asked for it, and that
 machine's daemon vouches for it to the others. Over ssh the dialog appears on
-the remote machine's screen. On Linux there is no such question yet, and only
-the ancestry check applies.
+the remote machine's screen. On Linux the question is a password dialog; see
+[Linux](#linux).
 
 What this does not stop: a program running as you that replaces the
 Wheelhouse binaries or edits the daemon's files. Signing the apps with a
@@ -423,7 +424,7 @@ from another fleet.
 Human-only actions on Linux show a zenity or kdialog password dialog naming
 the action, and check the password with `unix_chkpwd`. With no screen session
 or no dialog program the action is refused; route that machine's questions to
-one you sit at with `wheelhouse confirm here <machine>`. This path is covered
+one you sit at with `wheelhouse confirm here --for <machine>`. This path is covered
 by unit tests of its logic only; it has not been run on a Linux machine.
 
 ## Licence
