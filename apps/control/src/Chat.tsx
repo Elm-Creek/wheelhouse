@@ -21,9 +21,12 @@ function From({ m }: { m: ChatMessage }) {
   );
 }
 
-export function Chat({ fleet }: { fleet: Fleet }) {
+export function Chat({ fleet, room: asked }: { fleet: Fleet; room?: string }) {
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
-  const [open, setOpen] = useState("fleet");
+  const [open, setOpen] = useState(asked || "fleet");
+  useEffect(() => {
+    if (asked) setOpen(asked);
+  }, [asked]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [to, setTo] = useState("");

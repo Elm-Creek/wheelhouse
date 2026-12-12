@@ -79,14 +79,19 @@ export function Network({ fleet }: { fleet: Fleet }) {
         <div className="network-row is-ready" key={h.addr}>
           <p>
             <strong>{h.host}</strong> runs Wheelhouse and is in no fleet.
+            <span className="muted small network-how">
+              Adding it takes two steps: this machine makes a one-time code, and you enter that code on {h.host}. The code is what proves {h.host} is yours to add, so nothing joins by being on the network alone.
+            </span>
           </p>
           {code?.host === h.host ? (
             <p className="network-code" role="status">
-              Code <code>{code.code}</code>, good for {Math.round(code.expires_in_s / 60)} minutes and one machine. On {h.host}, open the Wheelhouse app and enter it, or run <code>wheelhouse join {code.code}</code>.
+              <strong>Step 2 of 2.</strong> On {h.host}, open the Wheelhouse app and enter <code>{code.code}</code>, or run <code>wheelhouse join {code.code}</code> there. The code works once, for {Math.round(code.expires_in_s / 60)} minutes. {h.host} appears above as a machine when it has joined.
             </p>
           ) : (
             <p className="actions">
-              <button onClick={() => add(h)}>Add to this fleet</button>
+              <button className="strong" onClick={() => add(h)}>
+                Make a code for {h.host}
+              </button>
             </p>
           )}
         </div>
@@ -173,7 +178,7 @@ export function Join() {
           }}
         >
           <p>
-            <strong>{h.host}</strong> is in {h.fleet_name ? `the fleet “${h.fleet_name}”` : "a fleet"}. To join it, open the Wheelhouse app on {h.host}, choose <em>Add to this fleet</em> beside this machine, and enter the code it shows.
+            <strong>{h.host}</strong> is in {h.fleet_name ? `the fleet “${h.fleet_name}”` : "a fleet"}. To join it, open the Wheelhouse app on {h.host}, choose <em>Make a code</em> beside this machine, and enter the code it shows.
           </p>
           <label>
             Code from {h.host}

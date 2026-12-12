@@ -274,7 +274,7 @@ const TIER: Record<number, { label: string; tone: string }> = {
   3: { label: "Tier 3 · irreversible or sensitive", tone: "failed" },
 };
 
-function ApprovalCard({ a, now, onDone }: { a: Approval; now: number; onDone: (err?: string) => void }) {
+export function ApprovalCard({ a, now, onDone }: { a: Approval; now: number; onDone: (err?: string) => void }) {
   const [busy, setBusy] = useState(false);
   const answer = (what: string) => {
     setBusy(true);
@@ -319,30 +319,23 @@ function ApprovalCard({ a, now, onDone }: { a: Approval; now: number; onDone: (e
 
 export function Alerts() {
   const alerts = usePoll<Alert[]>("/v1/alerts?all=true", 3000);
-  const approvals = usePoll<Approval[]>("/v1/approvals", 2000);
   const [error, setError] = useState("");
   const now = Date.now();
   const ack = (key: string) =>
     post("/v1/alerts/ack", { key })
       .then(alerts.reload)
       .catch((e) => setError(`Can't acknowledge: ${message(e)}`));
-  const open = (alerts.data ?? []).filter((a) => a.cleared_ms === 0);
+  // A session waiting on you is on the Needs you page, as the session.
+  const open = (alerts.data ?? []).filter((a) => a.cleared_ms === 0 && a.kind !== "waiting");
   const past = (alerts.data ?? []).filter((a) => a.cleared_ms !== 0);
   return (
     <>
-      <Failed what="alerts" error={alerts.error || approvals.error} />
+      <Failed what="alerts" error={alerts.error} />
       {error && (
         <p className="banner" role="alert">
           <span aria-hidden="true">✕</span> {error}
         </p>
       )}
-      <section aria-label="Permission requests">
-        <h2>Waiting for your approval</h2>
-        {(approvals.data ?? []).map((a) => (
-          <ApprovalCard key={a.id} a={a} now={now} onDone={(e) => (setError(e ?? ""), approvals.reload())} />
-        ))}
-        {approvals.data?.length === 0 && <p className="empty">No agent is waiting for permission.</p>}
-      </section>
       <section aria-label="Open alerts">
         <div className="section-head">
           <h2>Open alerts</h2>
@@ -363,7 +356,7 @@ export function Alerts() {
             {a.acked_ms === 0 && <button onClick={() => ack(a.key)}>Acknowledge</button>}
           </article>
         ))}
-        {alerts.data && open.length === 0 && <p className="empty">Nothing needs your attention.</p>}
+        {alerts.data && open.length === 0 && <p className="empty">No machine, limit or job has a problem.</p>}
       </section>
       {past.length > 0 && (
         <section aria-label="Alerts that ended in the last day">

@@ -966,3 +966,40 @@ h2 + .table-wrap,
 .card h2 + .muted {
   margin-top: 4px;
 }
+
+/* The picture says it can be changed when the pointer or the keyboard reaches it. */
+.picture {
+  cursor: pointer;
+  border-radius: 28%;
+  overflow: hidden;
+  display: grid;
+}
+.picture > * {
+  grid-area: 1 / 1;
+}
+.picture-hint {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: #f5f1e8;
+  background: rgba(15, 28, 46, 0.72);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+.picture:hover .picture-hint,
+.picture:focus-within .picture-hint {
+  opacity: 1;
+}
+.picture input[type="file"] {
+  position: static;
+}
+.network-how {
+  display: block;
+  margin-top: 4px;
+  max-width: 70ch;
+}

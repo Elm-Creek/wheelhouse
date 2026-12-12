@@ -6,11 +6,12 @@ import { ago, bytes, pct } from "../../shared/format";
 import { Chat } from "./Chat";
 import { Join, Network } from "./Network";
 import { Memory } from "./Memory";
+import { Inbox, useInbox } from "./Inbox";
 import { Jobs } from "./Jobs";
 import { Tasks } from "./Tasks";
 import { Alerts, Timeline, Usage, count, total } from "./Ops";
 import { Drift, Keys, Previews } from "./Config";
-import type { Alert, Approval } from "../../shared/types";
+import type { Alert } from "../../shared/types";
 import type { ChatRoom, Fleet, Handoff, Machine, MachineStatus, Session, SessionState } from "../../shared/types";
 
 // Status is never colour alone: every state has a glyph and a word.
@@ -36,19 +37,23 @@ const GROUPS = [
   { name: "Work", tabs: [["tasks", "Tasks"], ["chat", "Chat"], ["memory", "Memory"], ["jobs", "Queue and schedules"]] },
   { name: "Setup", tabs: [["drift", "Drift"], ["keys", "Keys"], ["previews", "Preview links"]] },
 ] as const;
-type Tab = (typeof GROUPS)[number]["tabs"][number][0];
-const TABS: readonly string[] = GROUPS.flatMap((g) => g.tabs.map((t) => t[0]));
+type Tab = (typeof GROUPS)[number]["tabs"][number][0] | "needs";
+const TABS: readonly string[] = ["needs", ...GROUPS.flatMap((g) => g.tabs.map((t) => t[0]))];
 // A window opened only for the task board.
 const SOLO_TASKS = location.hash === "#tasks-window";
 
 const SUBTITLE: Partial<Record<Tab, string>> = {
+  needs: "Everything waiting on you, from every page",
+  tasks: "Work waiting to be picked up. Work that starts by itself is under Queue and schedules",
+  chat: "Messages between you and agents",
+  alerts: "Problems with machines, limits and jobs. Requests from agents are under Needs you",
   fleet: "Every machine, and the sessions running on them",
   memory: "Facts and rules every later session is given",
   drift: "Where the machines' agent setup differs",
   keys: "Which credentials each machine holds, never their values",
   previews: "Dev servers shared from a session",
-  timeline: "What agents and you have done",
-  jobs: "Work that starts by itself",
+  timeline: "The record of what agents and you have done. Nothing here needs an answer",
+  jobs: "Work that starts by itself, when a machine is idle or at a set time. Work you hand out is under Tasks",
 };
 
 type Theme = "dark" | "light";
@@ -111,6 +116,9 @@ function MachineCard({ machine: m, onError }: { machine: Machine; onError: (text
       <header>
         <label className="picture" title={`Choose a picture for ${m.name}`}>
           <Avatar machine={m} size={52} />
+          <span className="picture-hint" aria-hidden="true">
+            {m.picture ? "Change" : "Add picture"}
+          </span>
           <span className="visually-hidden">Choose a picture for {m.name}</span>
           <input
             type="file"
@@ -285,7 +293,7 @@ export function App() {
     }
   };
 
-  const [tab, setTabState] = useState<Tab>(() => (SOLO_TASKS ? "tasks" : (TABS.includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : "fleet")));
+  const [tab, setTabState] = useState<Tab>(() => (SOLO_TASKS ? "tasks" : (TABS.includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : "needs")));
   // The address remembers the tab, so a reload comes back to it.
   const setTab = (t: Tab) => {
     history.replaceState(null, "", `#${t}`);
@@ -297,6 +305,8 @@ export function App() {
     localStorage.setItem("wh-theme", theme);
   }, [theme]);
   const [attention, setAttention] = useState(0);
+  const inbox = useInbox(fleet);
+  const [chatRoom, setChatRoom] = useState("");
   const [shared, setShared] = useState(0);
   const [unread, setUnread] = useState(0);
   const [proposed, setProposed] = useState(0);
@@ -313,8 +323,8 @@ export function App() {
       get<{ status: string }[]>("/v1/memory?status=all")
         .then((m) => live && (setProposed(m.filter((x) => x.status === "held").length), setShared(m.filter((x) => x.status === "approved").length)))
         .catch(() => {});
-      Promise.all([get<Alert[]>("/v1/alerts"), get<Approval[]>("/v1/approvals")])
-        .then(([a, p]) => live && setAttention(a.filter((x) => x.acked_ms === 0).length + p.length))
+      get<Alert[]>("/v1/alerts")
+        .then((a) => live && setAttention(a.filter((x) => x.acked_ms === 0 && x.kind !== "waiting").length))
         .catch(() => {});
     };
     tick();
@@ -332,7 +342,8 @@ export function App() {
 
   const joined = machines.length > 0;
   const badge = (id: Tab) => (id === "chat" ? unread : id === "memory" ? proposed : id === "alerts" ? attention : 0);
-  const title = SOLO_TASKS ? "Tasks" : joined ? (GROUPS.flatMap((g) => g.tabs as readonly (readonly [string, string])[]).find((t) => t[0] === tab)?.[1] ?? "") : "Wheelhouse";
+  const needs = inbox.count;
+  const title = SOLO_TASKS ? "Tasks" : !joined ? "Wheelhouse" : tab === "needs" ? "Needs you" : (GROUPS.flatMap((g) => g.tabs as readonly (readonly [string, string])[]).find((t) => t[0] === tab)?.[1] ?? "");
 
   return (
     <div className={SOLO_TASKS ? "app solo" : "app"}>
@@ -342,6 +353,12 @@ export function App() {
             <AppIcon app="control" />
             <Wordmark />
           </div>
+          {joined && (
+            <button className="nav-item nav-needs" aria-current={tab === "needs" ? "page" : undefined} onClick={() => setTab("needs")}>
+              Needs you
+              {needs > 0 && <span className="badge">{needs}</span>}
+            </button>
+          )}
           {joined &&
             GROUPS.map((g) => (
               <Fragment key={g.name}>
@@ -403,9 +420,9 @@ export function App() {
                   <span className="pill">
                     {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
                   </span>
-                  {waiting > 0 && (
-                    <button className="pill attention" onClick={() => setTab("fleet")}>
-                      {waiting} waiting on you
+                  {needs > 0 && tab !== "needs" && (
+                    <button className="pill attention" onClick={() => setTab("needs")}>
+                      {needs} waiting on you
                     </button>
                   )}
                 </>
@@ -438,7 +455,8 @@ export function App() {
       {machines.length > 0 && tab === "usage" && <Usage />}
       {machines.length > 0 && tab === "alerts" && <Alerts />}
       {machines.length > 0 && tab === "timeline" && <Timeline fleet={fleet!} />}
-      {machines.length > 0 && tab === "chat" && <Chat fleet={fleet!} />}
+      {machines.length > 0 && tab === "chat" && <Chat fleet={fleet!} room={chatRoom} />}
+      {machines.length > 0 && tab === "needs" && !SOLO_TASKS && <Inbox fleet={fleet!} inbox={inbox} go={(t, room) => (room && setChatRoom(room), setTab(t))} />}
       {machines.length > 0 && tab === "memory" && <Memory fleet={fleet!} />}
       {machines.length > 0 && tab === "jobs" && <Jobs fleet={fleet!} />}
 

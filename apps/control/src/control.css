@@ -703,3 +703,33 @@ label.find input {
   font-weight: 600;
   user-select: all;
 }
+
+/* ---- needs you ---- */
+.content > section {
+  display: grid;
+  gap: 10px;
+}
+.inbox-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+.inbox-item > div {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.inbox-item p {
+  overflow-wrap: anywhere;
+}
+.inbox-empty {
+  border: 1px dashed color-mix(in srgb, var(--wh-line) 60%, var(--wh-text-3));
+  border-radius: 12px;
+  padding: 28px 24px;
+}
+.side button.nav-needs {
+  margin-top: 10px;
+}
