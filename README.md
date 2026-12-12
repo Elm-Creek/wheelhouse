@@ -1,5 +1,24 @@
 # Wheelhouse
 
+**See and run coding agents across your machines.** A control room for one
+developer running Claude Code and Codex on several computers, with no server
+in the middle.
+
+**[getwheelhouse.ai](https://www.getwheelhouse.ai/)** ·
+[Features](https://www.getwheelhouse.ai/features) ·
+[How it works](https://www.getwheelhouse.ai/how-it-works) ·
+[Security](https://www.getwheelhouse.ai/security) ·
+[Get started](https://www.getwheelhouse.ai/docs)
+
+<a href="https://www.getwheelhouse.ai/">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/machines-light.png">
+    <img src="docs/machines-dark.png" alt="The Machines page of the Wheelhouse app: three computers with their load, memory and disk, and the agent sessions running on them.">
+  </picture>
+</a>
+
+<sub>The Machines page, shown with example data.</sub>
+
 Coordinates coding agents across several machines. One desktop app,
 the Wheelhouse app, holds the distributed task board and the fleet dashboard
 and operations. The task board is a tab of it and can be opened in a window
