@@ -254,6 +254,10 @@ export interface UsageView {
   tasks: TaskUsage[];
   quota: Quota[];
   now_ms: number;
+  budget: { day_usd: number; month_usd: number };
+  spent_day_usd: number;
+  spent_month_usd: number;
+  today: string;
 }
 
 export interface Alert {

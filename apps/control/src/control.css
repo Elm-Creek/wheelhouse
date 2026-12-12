@@ -791,3 +791,63 @@ pre.screen {
   min-height: 0;
   padding: 0 2px;
 }
+
+/* ---- cost over time ---- */
+.spend {
+  display: grid;
+  gap: 14px;
+}
+.spend-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 40px;
+}
+.spend-tiles > div {
+  display: grid;
+  gap: 2px;
+}
+.spend-tiles strong {
+  font-size: 26px;
+  line-height: 1.1;
+}
+.spend-plot {
+  position: relative;
+}
+.spend-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.spend-plot text {
+  fill: var(--wh-text-3);
+  font-size: 11px;
+}
+.spend-plot .grid {
+  stroke: var(--wh-line);
+  stroke-width: 1;
+}
+.spend-plot .bar {
+  fill: var(--wh-primary);
+  opacity: 0.85;
+}
+.spend-plot .bar.on {
+  opacity: 1;
+}
+.spend-plot .limit {
+  stroke: var(--wh-text-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+.spend-tip {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  background: var(--wh-surface-hover);
+  border: 1px solid var(--wh-line);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--wh-text);
+  white-space: nowrap;
+  pointer-events: none;
+}

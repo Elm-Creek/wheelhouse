@@ -636,6 +636,15 @@ async fn token_totals_match_the_agents_record_and_limits_steer_work() {
     let cost = day[0].cost_usd.unwrap();
     assert!((cost - (400.0 * 2.0 + 70.0 * 10.0 + 2000.0 * 0.1) / 1e6).abs() < 1e-9, "cost at list price, got {cost}");
 
+    // A spending limit below what was used raises a notice; only the human sets one.
+    let limit = wh_core::api::Budget { day_usd: 0.001, month_usd: 0.0 };
+    assert!(robin.d().budget_set(&agent_on(&robin, "block:x#1", "/tmp"), &limit).is_err());
+    robin.d().budget_set(&Caller::human(), &limit).unwrap();
+    until("the spending notice", Duration::from_secs(10), || robin.d().alerts(true).unwrap().iter().any(|a| a.kind == "spend" && a.open())).await;
+    assert!(batman.d().usage_view().unwrap().spent_day_usd >= 0.001);
+    robin.d().budget_set(&Caller::human(), &wh_core::api::Budget::default()).unwrap();
+    until("the notice to clear", Duration::from_secs(10), || !robin.d().alerts(true).unwrap().iter().any(|a| a.kind == "spend" && a.open())).await;
+
     // More use is picked up, and the task gets the session's total.
     transcript(&alfred, "s1", cwd, &[(100, 20), (300, 50), (1000, 500)]);
     until("the task's total to follow", Duration::from_secs(15), || batman.d().usage_view().unwrap().tasks.iter().any(|t| t.task == task.id && t.tokens.input == 1400 && t.tokens.output == 570)).await;

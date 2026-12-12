@@ -59,6 +59,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/chat/post", post(chat_post))
         .route("/v1/chat/unread", get(chat_unread))
         .route("/v1/usage", get(usage))
+        .route("/v1/usage/budget", post(budget_set))
         .route("/v1/alerts", get(alerts))
         .route("/v1/audit", get(audit))
         .route("/v1/approvals", get(approvals))
@@ -144,6 +145,10 @@ async fn discover(State(d): State<Arc<Daemon>>) -> Res<Value> {
     });
     let found: Vec<Value> = futures::future::join_all(probes).await.into_iter().flatten().collect();
     Ok(Json(json!({"network": d.network.name(), "daemons": found})))
+}
+
+async fn budget_set(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<wh_core::api::Budget>) -> Res<wh_core::api::Budget> {
+    user(d.budget_set(&caller(&h), &b).map(|_| d.budget()))
 }
 
 async fn reset(State(d): State<Arc<Daemon>>, h: HeaderMap) -> Res<Value> {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { get, message, post } from "../../shared/api";
 import { ago } from "../../shared/format";
+import { Spend } from "./Spend";
 import type { Alert, Approval, AuditEntry, Fleet, Quota, Tokens, UsageView } from "../../shared/types";
 
 export function count(n: number): string {
@@ -99,7 +100,7 @@ const GROUPS: { key: Group; label: string }[] = [
 ];
 
 export function Usage() {
-  const { data, error } = usePoll<UsageView>("/v1/usage", 5000);
+  const { data, error, reload } = usePoll<UsageView>("/v1/usage", 5000);
   const [group, setGroup] = useState<Group>("day");
   const [days, setDays] = useState(7);
   const rows = useMemo(() => {
@@ -130,6 +131,7 @@ export function Usage() {
           {data.quota.length === 0 && <p className="empty">No machine has reported yet. This fills in within a minute of the daemons starting.</p>}
         </div>
       </section>
+      <Spend data={data} onChanged={reload} />
       <section aria-label="Tokens">
         <div className="section-head">
           <h2>Tokens</h2>

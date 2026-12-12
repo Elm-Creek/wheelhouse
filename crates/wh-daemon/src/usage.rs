@@ -503,6 +503,27 @@ impl Daemon {
         Ok(self.usage_view()?.quota)
     }
 
+    /// The spending limits the person last set.
+    pub fn budget(&self) -> wh_core::api::Budget {
+        self.store
+            .events_by_kind("budget.set")
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .find(|e| e.author.kind == "human")
+            .and_then(|e| e.payload_as().ok())
+            .unwrap_or_default()
+    }
+
+    pub fn budget_set(&self, caller: &crate::tasks::Caller, b: &wh_core::api::Budget) -> Result<()> {
+        self.human(caller, "change the spending limits", false)?;
+        if !(b.day_usd >= 0.0 && b.month_usd >= 0.0 && b.day_usd.is_finite() && b.month_usd.is_finite()) {
+            anyhow::bail!("a limit is a number of dollars, or 0 for none");
+        }
+        self.append(wh_core::Author::human(), "budget.set", b)?;
+        Ok(())
+    }
+
     pub fn usage_view(&self) -> Result<UsageView> {
         let now = wh_core::now_ms();
         let names: HashMap<String, String> = self
@@ -579,6 +600,11 @@ impl Daemon {
         out.tasks = tasks.into_values().collect();
         out.tasks
             .sort_by_key(|t| std::cmp::Reverse(t.tokens.total()));
+        out.budget = self.budget();
+        out.today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let cost = |from: &str| out.days.iter().filter(|d| d.day.as_str() >= from && d.day <= out.today).filter_map(|d| d.cost_usd).sum::<f64>();
+        out.spent_day_usd = cost(&out.today);
+        out.spent_month_usd = cost(&format!("{}-01", &out.today[..7]));
         Ok(out)
     }
 }

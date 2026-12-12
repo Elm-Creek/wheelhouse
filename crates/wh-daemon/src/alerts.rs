@@ -207,7 +207,13 @@ impl Daemon {
         // The fleet, watched by the first machine that is up.
         let leader = view.machines.iter().find(|m| m.status != "offline").is_some_and(|m| m.is_self);
         if leader {
-            mine.extend(["offline:".to_string(), "job-missed:".to_string(), "job-failed:".to_string()]);
+            mine.extend(["offline:".to_string(), "job-missed:".to_string(), "job-failed:".to_string(), "spend:".to_string()]);
+            let u = self.usage_view()?;
+            for (what, spent, limit, key) in [("today", u.spent_day_usd, u.budget.day_usd, format!("spend:day/{}", u.today)), ("this month", u.spent_month_usd, u.budget.month_usd, format!("spend:month/{}", &u.today[..7]))] {
+                if limit > 0.0 && spent >= limit {
+                    add(Raise { key, kind: "spend".into(), title: format!("The fleet has used ${spent:.2} {what}, past your ${limit:.2} limit"), detail: "An estimate at API list prices. Nothing is stopped; this is a notice. Change the limit on Tokens and quota.".into(), ..Default::default() });
+                }
+            }
             let state = self.store.state_all()?;
             for m in view.machines.iter().filter(|m| m.status == "offline" && !m.is_self && m.last_seen_ago_ms.is_some()) {
                 if self.hears_the_fleet(&m.id, &state) {

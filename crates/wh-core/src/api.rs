@@ -579,6 +579,24 @@ pub struct UsageView {
     pub tasks: Vec<TaskUsage>,
     pub quota: Vec<Quota>,
     pub now_ms: u64,
+    /// The person's spending limits, at API list prices; 0 means none.
+    #[serde(default)]
+    pub budget: Budget,
+    /// Estimated cost across the fleet today and this calendar month, by this machine's date.
+    #[serde(default)]
+    pub spent_day_usd: f64,
+    #[serde(default)]
+    pub spent_month_usd: f64,
+    #[serde(default)]
+    pub today: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Budget {
+    #[serde(default)]
+    pub day_usd: f64,
+    #[serde(default)]
+    pub month_usd: f64,
 }
 
 // ---- alerts ----
