@@ -851,3 +851,12 @@ pre.screen {
   white-space: nowrap;
   pointer-events: none;
 }
+
+.note-flag {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--wh-wait-bg);
+  color: var(--wh-wait-text);
+  font-size: 13px;
+}

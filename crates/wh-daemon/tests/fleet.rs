@@ -1469,3 +1469,38 @@ async fn a_task_waits_for_another_and_carries_a_due_day() {
     assert!(cleared.due.is_empty() && cleared.after.is_empty() && !cleared.overdue);
     stop(vec![a]).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_memory_can_end_is_counted_when_used_and_is_flagged_when_another_covers_it() {
+    use wh_daemon::memory::{NewMemory, Reader};
+    let a = node("a").await;
+    a.d().init_fleet("test").unwrap();
+    let h = Caller::human();
+    let agent = agent_on(&a, "block:x#1", "/tmp");
+    let one = a.d().memory_propose(&h, note("Deploy the billing service from the release branch on Fridays.")).unwrap();
+    let two = a.d().memory_propose(&h, note("The billing service deploys from main, never the release branch.")).unwrap();
+    let other = a.d().memory_propose(&h, note("Tests need the local database container running.")).unwrap();
+    let all = a.d().memories().unwrap();
+    let get = |id: &str| all.iter().find(|m| m.id == id).unwrap().clone();
+    assert_eq!((get(&one.id).overlaps, get(&two.id).overlaps, get(&other.id).overlaps), (vec![two.id.clone()], vec![one.id.clone()], vec![]));
+
+    // Given to an agent twice: once as it starts, once for a question.
+    assert!(a.d().memory_context(&agent, "").unwrap().contains("database container"));
+    assert_eq!(a.d().memory_search(&agent, &Reader { q: "database".into(), ..Default::default() }).unwrap().len(), 1);
+    assert_eq!(a.d().memory(&other.id).unwrap().used, 2);
+    // The person reading does not count.
+    a.d().memory_search(&h, &Reader { q: "database".into(), ..Default::default() }).unwrap();
+    assert_eq!(a.d().memory(&other.id).unwrap().used, 2);
+
+    // Past its last day an agent no longer gets it, and it no longer clashes with anything.
+    let end = |d: &str| NewMemory { expires: Some(d.into()), ..Default::default() };
+    assert!(a.d().memory_edit(&h, &one.id, end("soon")).is_err());
+    let ended = a.d().memory_edit(&h, &one.id, end("2020-01-01")).unwrap();
+    assert!(ended.expired && ended.text.starts_with("Deploy"));
+    assert!(!a.d().memory_context(&agent, "").unwrap().contains("Fridays"));
+    assert!(a.d().memory(&two.id).unwrap().overlaps.is_empty());
+    assert_eq!(a.d().memory_search(&h, &Reader::default()).unwrap().len(), 3);
+    let back = a.d().memory_edit(&h, &one.id, end("")).unwrap();
+    assert!(!back.expired && back.expires.is_empty());
+    stop(vec![a]).await;
+}

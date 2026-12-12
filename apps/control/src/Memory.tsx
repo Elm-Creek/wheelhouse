@@ -14,8 +14,10 @@ function from(m: Note, now: number): string {
   return `${who}, ${ago(now - m.created_ms)} ago${m.task ? ` · task ${m.task}` : ""}`;
 }
 
-type Draft = { text: string; scope: string; repo: string; machine: string };
-const EMPTY: Draft = { text: "", scope: "global", repo: "", machine: "" };
+type Draft = { text: string; scope: string; repo: string; machine: string; expires: string };
+const EMPTY: Draft = { text: "", scope: "global", repo: "", machine: "", expires: "" };
+
+const day = (d: string) => new Date(d + "T12:00:00").toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
 /** Where a note applies: everywhere, one repository, or one machine. */
 function Scope({ draft, set, fleet, repos }: { draft: Draft; set: (d: Draft) => void; fleet: Fleet; repos: string[] }) {
@@ -85,8 +87,8 @@ export function Memory({ fleet }: { fleet: Fleet }) {
     call
       .then(() => (setFail(""), setEditing(null), setGone(null), reload()))
       .catch((e) => setFail(`Can't ${what}: ${message(e)}`));
-  const body = (d: Draft) => ({ text: d.text.trim(), scope: d.scope, repo: d.scope === "repo" ? d.repo.trim() : "", machine: d.scope === "machine" ? d.machine : "" });
-  const draftOf = (m: Note): Draft => ({ text: m.text, scope: m.scope, repo: m.repo, machine: m.machine_name });
+  const body = (d: Draft) => ({ text: d.text.trim(), scope: d.scope, repo: d.scope === "repo" ? d.repo.trim() : "", machine: d.scope === "machine" ? d.machine : "", expires: d.expires });
+  const draftOf = (m: Note): Draft => ({ text: m.text, scope: m.scope, repo: m.repo, machine: m.machine_name, expires: m.expires });
 
   const held = (notes ?? []).filter((m) => m.status === "held");
   const words = find.toLowerCase().split(/\s+/).filter(Boolean);
@@ -94,7 +96,7 @@ export function Memory({ fleet }: { fleet: Fleet }) {
   const places = [...new Set(approved.map(about))].sort((a, b) => (a === "Everywhere" ? -1 : b === "Everywhere" ? 1 : a.localeCompare(b)));
   const shared = approved
     .filter((m) => !only || !places.includes(only) || about(m) === only)
-    .filter((m) => words.every((w) => `${m.text} ${m.repo} ${m.machine_name}`.toLowerCase().includes(w)))
+    .filter((m) => words.every((w) => `${m.id} ${m.text} ${m.repo} ${m.machine_name}`.toLowerCase().includes(w)))
     .reverse();
   const repos = [...new Set([...fleet.sessions.map((s) => s.repo), ...(notes ?? []).map((m) => m.repo)].filter(Boolean))].sort();
 
@@ -112,6 +114,10 @@ export function Memory({ fleet }: { fleet: Fleet }) {
           <textarea value={editing.draft.text} maxLength={600} rows={3} onChange={(e) => setEditing({ id: m.id, draft: { ...editing.draft, text: e.target.value } })} required />
         </label>
         <Scope draft={editing.draft} set={(d) => setEditing({ id: m.id, draft: d })} fleet={fleet} repos={repos} />
+        <label>
+          Last day agents get it (empty for no end)
+          <input type="date" value={editing.draft.expires} onChange={(e) => setEditing({ id: m.id, draft: { ...editing.draft, expires: e.target.value } })} />
+        </label>
         <button type="submit">{save}</button>
         <button type="button" onClick={() => setEditing(null)}>
           Cancel
@@ -223,6 +229,19 @@ export function Memory({ fleet }: { fleet: Fleet }) {
                 <span className="muted id">{m.id}</span>
               </div>
               <p className="note-text">{m.text}</p>
+              {m.expired && (
+                <p className="note-flag">
+                  <span aria-hidden="true">!</span> Ended {day(m.expires)}: agents no longer get this note. Change its last day to bring it back, or delete it.
+                </p>
+              )}
+              {m.overlaps.length > 0 && (
+                <p className="note-flag">
+                  <span aria-hidden="true">!</span> Covers the same subject as {m.overlaps.join(", ")}. Check that they agree, and keep one.{" "}
+                  <button className="quiet" onClick={() => (setOnly(""), setFind(m.overlaps[0]))}>
+                    Show it
+                  </button>
+                </p>
+              )}
               {editor(m, "Save", (d) => act(`change ${m.id}`, post(`/v1/memory/${m.id}/edit`, body(d))))}
               {gone?.id === m.id && (
                 <div className="actions" role="alertdialog" aria-label="Delete this note">
@@ -238,6 +257,9 @@ export function Memory({ fleet }: { fleet: Fleet }) {
                   <span className="muted small">
                     {m.from_kind === "human" ? "Added by" : "Proposed by"} {from(m, now)}
                     {m.edited && " · words changed by you"}
+                    {" · "}
+                    {m.used > 0 ? "given to agents " + m.used + (m.used === 1 ? " time" : " times") + ", last " + ago(now - m.used_ms) + " ago" : "not given to an agent yet"}
+                    {m.expires && !m.expired && " · ends " + day(m.expires)}
                   </span>
                   <div className="actions">
                     <button onClick={() => setEditing({ id: m.id, draft: draftOf(m) })}>Change</button>

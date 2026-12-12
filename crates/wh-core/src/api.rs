@@ -902,6 +902,21 @@ pub struct Memory {
     /// The human changed the words after it was proposed.
     #[serde(default)]
     pub edited: bool,
+    /// The last day agents are given it, as YYYY-MM-DD, or empty for no end.
+    #[serde(default)]
+    pub expires: String,
+    /// Set when serving: its last day has passed, so agents no longer get it.
+    #[serde(default)]
+    pub expired: bool,
+    /// Set when serving: how many times agents were given it, on all machines, and when last.
+    #[serde(default)]
+    pub used: u64,
+    #[serde(default)]
+    pub used_ms: u64,
+    /// Set when serving: other approved notes for the same place that share most of its words.
+    /// They may repeat or contradict each other; a person has to read them to tell.
+    #[serde(default)]
+    pub overlaps: Vec<String>,
 }
 
 /// One computer on the private network, as this machine sees it.

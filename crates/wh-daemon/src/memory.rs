@@ -43,6 +43,9 @@ pub struct NewMemory {
     /// A machine's name or id, for a "machine" note.
     #[serde(default)]
     pub machine: String,
+    /// Last day agents are given it, YYYY-MM-DD. Left out: unchanged. Empty: no end.
+    #[serde(default)]
+    pub expires: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -60,6 +63,18 @@ struct Body {
     task: String,
     #[serde(default)]
     agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires: Option<String>,
+}
+
+/// How often this machine gave each note to an agent, and when last.
+type Uses = BTreeMap<String, (u64, u64)>;
+const USES: &str = "memory-use";
+
+/// The words that say what a note is about.
+fn topic(text: &str) -> std::collections::BTreeSet<String> {
+    const COMMON: &[&str] = &["the", "and", "for", "with", "that", "this", "from", "into", "when", "then", "than", "not", "never", "always", "use", "its", "are", "was", "has", "have", "you", "your", "must", "should", "before", "after", "without", "every", "all", "any", "does", "only", "but", "can", "will", "there", "they", "them", "also", "via", "through", "over", "per"];
+    words(text).into_iter().filter(|w| w.len() > 2 && !COMMON.contains(&w.as_str())).collect()
 }
 
 /// Which notes a reader is given.
@@ -150,6 +165,9 @@ impl Daemon {
                         created_ms: at,
                         decided_ms: if human { at } else { 0 },
                         edited: false,
+                        // Only the human gives a note an end.
+                        expires: if human { b.expires.unwrap_or_default() } else { String::new() },
+                        ..Default::default()
                     },
                 );
                 continue;
@@ -180,6 +198,9 @@ impl Daemon {
                         m.text = b.text;
                         m.edited = true;
                     }
+                    if let Some(e) = b.expires {
+                        m.expires = e;
+                    }
                     if matches!(b.scope.as_str(), "global" | "repo" | "machine") {
                         m.scope = b.scope;
                         m.repo = b.repo;
@@ -194,7 +215,55 @@ impl Daemon {
                 _ => {}
             }
         }
-        Ok(order.into_iter().filter_map(|id| all.remove(&id)).collect())
+        let mut notes: Vec<Memory> = order.into_iter().filter_map(|id| all.remove(&id)).collect();
+
+        // How the notes stand today: past their day, how much they are used, and which share a subject.
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let mut uses: Uses = Uses::new();
+        for (e, _) in self.store.state_all()? {
+            if e.key == USES {
+                for (id, (n, at)) in e.value_as::<Uses>().unwrap_or_default() {
+                    let u = uses.entry(id).or_default();
+                    *u = (u.0 + n, u.1.max(at));
+                }
+            }
+        }
+        let topics: Vec<_> = notes.iter().map(|m| topic(&m.text)).collect();
+        for i in 0..notes.len() {
+            notes[i].expired = !notes[i].expires.is_empty() && notes[i].expires < today;
+            (notes[i].used, notes[i].used_ms) = uses.get(&notes[i].id).copied().unwrap_or_default();
+        }
+        for i in 0..notes.len() {
+            if notes[i].status != "approved" || notes[i].expired || topics[i].len() < 3 {
+                continue;
+            }
+            let near: Vec<String> = (0..notes.len())
+                .filter(|&j| j != i && notes[j].status == "approved" && !notes[j].expired)
+                .filter(|&j| (notes[j].scope.as_str(), &notes[j].repo, &notes[j].machine) == (notes[i].scope.as_str(), &notes[i].repo, &notes[i].machine))
+                .filter(|&j| {
+                    let both = topics[i].intersection(&topics[j]).count();
+                    both >= 3 && both * 2 >= topics[i].len().min(topics[j].len())
+                })
+                .map(|j| notes[j].id.clone())
+                .collect();
+            notes[i].overlaps = near;
+        }
+        Ok(notes)
+    }
+
+    /// Count the notes an agent was just given.
+    fn memory_used(&self, notes: &[Memory]) {
+        if notes.is_empty() {
+            return;
+        }
+        let mut uses: Uses = self.store.meta_get(USES).ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let now = wh_core::now_ms();
+        for m in notes {
+            let u = uses.entry(m.id.clone()).or_default();
+            *u = (u.0 + 1, now);
+        }
+        let _ = self.store.meta_set(USES, &serde_json::to_string(&uses).unwrap_or_default());
+        let _ = self.publish(USES, &uses);
     }
 
     pub fn memory(&self, id: &str) -> Result<Memory> {
@@ -301,6 +370,10 @@ impl Daemon {
             bail!("{} was deleted", m.id);
         }
         let text = if change.text.trim().is_empty() { m.text.clone() } else { change.text.clone() };
+        let expires = match change.expires.as_deref().map(str::trim) {
+            Some(d) if !d.is_empty() && chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_err() => bail!("write the last day as YYYY-MM-DD"),
+            other => other.map(str::to_string),
+        };
         let mut b = if change.scope.trim().is_empty() && change.repo.trim().is_empty() && change.machine.trim().is_empty() {
             let mut b = self.memory_shape(&text, "global", "", "")?;
             b.scope = String::new();
@@ -309,6 +382,7 @@ impl Daemon {
             self.memory_shape(&text, &change.scope, &change.repo, &change.machine)?
         };
         b.id = m.id.clone();
+        b.expires = expires;
         self.append(caller.author(), EDITED, &b)?;
         self.memory(&m.id)
     }
@@ -341,7 +415,8 @@ impl Daemon {
             "machine" => !agent || m.machine == self.id,
             _ => true,
         };
-        let mut notes: Vec<Memory> = self.memories()?.into_iter().filter(|m| m.status == "approved" && fits(m)).collect();
+        // An agent is not given a note past its day; the person still sees it, marked.
+        let mut notes: Vec<Memory> = self.memories()?.into_iter().filter(|m| m.status == "approved" && fits(m) && !(agent && m.expired)).collect();
         notes.reverse();
         let query = words(&r.q);
         if !query.is_empty() {
@@ -350,6 +425,10 @@ impl Daemon {
             notes = scored.into_iter().map(|(_, m)| m).collect();
         }
         notes.truncate(if r.limit == 0 { 20 } else { r.limit.min(100) });
+        // A question's answers count as used. What a starting session is given is counted there, once it is cut to size.
+        if agent && !query.is_empty() {
+            self.memory_used(&notes);
+        }
         Ok(notes)
     }
 
@@ -375,6 +454,9 @@ impl Daemon {
         }
         if kept.is_empty() {
             return Ok(String::new());
+        }
+        if caller.session.is_some() {
+            self.memory_used(&kept);
         }
         let more = if kept.len() < total { format!("\n{} more notes were left out for length; find them with memory_search.", total - kept.len()) } else { String::new() };
         Ok(format!("{}{more}\nPropose a new note with memory_propose when you learn something the human would want every later session to know; the human reviews it before any agent sees it.", for_agent(&kept)))

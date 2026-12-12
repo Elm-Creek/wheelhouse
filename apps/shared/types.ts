@@ -422,6 +422,11 @@ export type Memory = {
   created_ms: number;
   decided_ms: number;
   edited: boolean;
+  expires: string;
+  expired: boolean;
+  used: number;
+  used_ms: number;
+  overlaps: string[];
 };
 
 export type NetworkHost = {
