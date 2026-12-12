@@ -338,7 +338,6 @@ export function App() {
   const machines = fleet?.machines ?? [];
   const sessions = fleet?.sessions ?? [];
   const up = machines.filter((m) => m.status !== "offline").length;
-  const waiting = sessions.filter((s) => s.state === "waiting").length;
 
   const joined = machines.length > 0;
   const badge = (id: Tab) => (id === "chat" ? unread : id === "memory" ? proposed : id === "alerts" ? attention : 0);
