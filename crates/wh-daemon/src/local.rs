@@ -25,6 +25,9 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/join", post(join))
         .route("/v1/discover", get(discover))
         .route("/v1/network", get(network))
+        .route("/v1/sessions/start", post(session_start))
+        .route("/v1/sessions/screen", get(session_screen))
+        .route("/v1/sessions/stop", post(session_stop))
         .route("/v1/events", get(events))
         .route("/v1/log/digest", get(digest))
         .route("/v1/log/verify", get(verify))
@@ -139,6 +142,18 @@ async fn discover(State(d): State<Arc<Daemon>>) -> Res<Value> {
     });
     let found: Vec<Value> = futures::future::join_all(probes).await.into_iter().flatten().collect();
     Ok(Json(json!({"network": d.network.name(), "daemons": found})))
+}
+
+async fn session_start(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(req): Json<crate::control::StartReq>) -> Res<Value> {
+    user(d.session_start(&caller(&h), req).await.map(|block| json!({"block": block})))
+}
+
+async fn session_screen(State(d): State<Arc<Daemon>>, h: HeaderMap, Query(r): Query<crate::control::SessionRef>) -> Res<Value> {
+    user(d.session_screen(&caller(&h), &r).await.map(|text| json!({"text": text})))
+}
+
+async fn session_stop(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(r): Json<crate::control::SessionRef>) -> Res<Value> {
+    user(d.session_stop(&caller(&h), &r).await.map(|_| json!({})))
 }
 
 #[derive(Deserialize)]
@@ -265,7 +280,7 @@ async fn identify(State(d): State<Arc<Daemon>>, axum::extract::ConnectInfo(pid):
     req.headers_mut().remove(VIA);
     // Reading needs no identity beyond what the client offers, except reading
     // the shared memory: what waits for review is not for agents to read.
-    if req.method() != axum::http::Method::GET || req.uri().path().starts_with("/v1/memory") {
+    if req.method() != axum::http::Method::GET || req.uri().path().starts_with("/v1/memory") || req.uri().path().starts_with("/v1/sessions/") {
         if let Some(pid) = pid.0 {
             let seen = tokio::task::spawn_blocking(move || crate::presence::see(pid)).await.unwrap_or_default();
             if let Some(v) = seen.peer.and_then(|p| axum::http::HeaderValue::from_str(&p.header()).ok()) {

@@ -7,6 +7,7 @@ import { Chat } from "./Chat";
 import { Join, Network } from "./Network";
 import { Memory } from "./Memory";
 import { Inbox, useInbox } from "./Inbox";
+import { SessionView, StartSession } from "./Sessions";
 import { Jobs } from "./Jobs";
 import { Tasks } from "./Tasks";
 import { Alerts, Timeline, Usage, count, total } from "./Ops";
@@ -207,7 +208,7 @@ function blocked(s: Session, m: Machine): string {
   return "";
 }
 
-function SessionRow({ s, now, targets, sending, onSend }: { s: Session; now: number; targets: Machine[]; sending: Handoff | undefined; onSend: (s: Session, to: Machine) => void }) {
+function SessionRow({ s, now, targets, sending, onSend, onView }: { s: Session; now: number; targets: Machine[]; sending: Handoff | undefined; onSend: (s: Session, to: Machine) => void; onView: () => void }) {
   const state = SESSION_STATE[s.state] ?? SESSION_STATE.idle;
   const where = s.repo ? s.repo : s.cwd.split("/").pop() ?? "";
   return (
@@ -241,6 +242,7 @@ function SessionRow({ s, now, targets, sending, onSend }: { s: Session; now: num
         <div>{s.msg || s.title}</div>
       </td>
       <td className="send">
+        <button onClick={onView}>View</button>
         {sending ? (
           <span className="muted" role="status">
             {sending.steps[sending.steps.length - 1] ?? `sending to ${sending.to}`}…
@@ -307,6 +309,9 @@ export function App() {
   const [attention, setAttention] = useState(0);
   const inbox = useInbox(fleet);
   const [chatRoom, setChatRoom] = useState("");
+  const [starting, setStarting] = useState(false);
+  // The session whose terminal is open, as "machine/session".
+  const [viewing, setViewing] = useState("");
   const [shared, setShared] = useState(0);
   const [unread, setUnread] = useState(0);
   const [proposed, setProposed] = useState(0);
@@ -470,9 +475,17 @@ export function App() {
           <Network fleet={fleet!} />
 
           <section className="card sessions" aria-labelledby="sessions-title">
-            <h2 id="sessions-title">Sessions</h2>
+            <div className="section-head">
+              <h2 id="sessions-title">Sessions</h2>
+              {!starting && (
+                <button className="strong" onClick={() => setStarting(true)}>
+                  Start a session
+                </button>
+              )}
+            </div>
+            {starting && <StartSession fleet={fleet!} onCancel={() => setStarting(false)} onDone={(text) => (setStarting(false), setNotice({ ok: true, text }))} />}
             {sessions.length === 0 ? (
-              <p className="empty">No agent sessions are running. Start Claude Code or Codex in a Rex pane on any machine and it appears here.</p>
+              <p className="empty">No agent sessions are running. Start one here, or run Claude Code or Codex in a Rex pane on any machine and it appears.</p>
             ) : (
               <div className="table-wrap">
                 <table>
@@ -500,6 +513,7 @@ export function App() {
                         targets={machines.filter((m) => m.id !== s.machine_id)}
                         sending={sending[`${s.machine_id}/${s.id}`]}
                         onSend={send}
+                        onView={() => setViewing(`${s.machine_id}/${s.id}`)}
                       />
                     ))}
                   </tbody>
@@ -507,6 +521,10 @@ export function App() {
               </div>
             )}
           </section>
+          {(() => {
+            const v = sessions.find((x) => `${x.machine_id}/${x.id}` === viewing);
+            return v ? <SessionView key={viewing} s={v} onClose={() => setViewing("")} onChat={() => (setChatRoom(`dm:${v.machine_id}/${v.id.split("#")[0]}`), setTab("chat"))} /> : null;
+          })()}
         </>
       )}
         </div>

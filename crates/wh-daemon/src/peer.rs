@@ -32,6 +32,9 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/peer/v1/config/read", post(config_read).layer(DefaultBodyLimit::max(64 * 1024 * 1024)))
         .route("/peer/v1/config/pull", post(config_pull))
         .route("/peer/v1/preview/share", post(preview_share))
+        .route("/peer/v1/session/start", post(session_start))
+        .route("/peer/v1/session/screen", post(session_screen))
+        .route("/peer/v1/session/stop", post(session_stop))
         .route("/peer/v1/preview/revoke", post(preview_revoke))
         .route("/peer/v1/keys/fingerprint-key", post(fingerprint_key))
         .route("/peer/v1/presence/ask", post(presence_ask))
@@ -172,6 +175,28 @@ async fn preview_revoke(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: 
     fellow(&d, &headers, "/peer/v1/preview/revoke", &body)?;
     let relay: crate::preview::RevokeRelay = serde_json::from_slice(&body).map_err(|e| ApiErr(StatusCode::BAD_REQUEST, e.to_string()))?;
     d.preview_end(&relay, "revoked").await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({})))
+}
+
+/// The human, at another machine, starts an agent here.
+async fn session_start(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/session/start", &body)?;
+    let req: crate::control::StartReq = serde_json::from_slice(&body)?;
+    let block = d.session_start_here(&req).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({"block": block})))
+}
+
+async fn session_screen(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/session/screen", &body)?;
+    let r: crate::control::SessionRef = serde_json::from_slice(&body)?;
+    let text = d.session_screen_here(&r).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({"text": text})))
+}
+
+async fn session_stop(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    fellow(&d, &headers, "/peer/v1/session/stop", &body)?;
+    let r: crate::control::SessionRef = serde_json::from_slice(&body)?;
+    d.sessions.stop(&r.session).await.map_err(|e| ApiErr(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     Ok(Json(serde_json::json!({})))
 }
 

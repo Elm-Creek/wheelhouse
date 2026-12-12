@@ -733,3 +733,34 @@ label.find input {
 .side button.nav-needs {
   margin-top: 10px;
 }
+
+/* ---- sessions ---- */
+.start-session {
+  display: grid;
+  gap: 12px;
+  padding: 12px 0;
+}
+.session-view {
+  display: grid;
+  gap: 10px;
+}
+.session-view > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+pre.screen {
+  margin: 0;
+  padding: 12px 14px;
+  height: min(60vh, 520px);
+  overflow: auto;
+  background: var(--wh-bg);
+  border: 1px solid var(--wh-line);
+  border-radius: 8px;
+  font-family: var(--wh-mono);
+  font-size: 12.5px;
+  line-height: 1.4;
+  white-space: pre;
+}

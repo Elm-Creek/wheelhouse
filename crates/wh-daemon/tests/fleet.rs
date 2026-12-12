@@ -1329,3 +1329,29 @@ async fn a_machines_picture_is_the_humans_to_set_and_reaches_every_machine() {
     until("the picture to be gone everywhere", Duration::from_secs(5), || pic(&batman, "robin").is_empty() && pic(&robin, "robin").is_empty()).await;
     stop(vec![batman, alfred, robin]).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_human_starts_reads_and_stops_a_session_on_another_machine() {
+    use wh_daemon::control::{SessionRef, StartReq};
+    let (batman, alfred, robin) = fleet().await;
+    repo_in(&robin, "app");
+    let task = batman.d().task_create(&Caller::human(), new_task("Fix the flaky test")).await.unwrap();
+    until("the task to reach robin", Duration::from_secs(5), || robin.d().task(&task.id).is_ok()).await;
+    let req = StartReq { machine: "robin".into(), repo: "app".into(), task: task.id.clone(), ..Default::default() };
+    assert!(batman.d().session_start(&agent_on(&batman, "block:x#1", "/tmp"), req.clone()).await.is_err(), "an agent cannot start agents");
+    assert!(batman.d().session_start(&Caller::human(), StartReq { repo: "nowhere".into(), ..req.clone() }).await.is_err());
+    let block = batman.d().session_start(&Caller::human(), req).await.unwrap();
+    {
+        let started = robin.sessions.started.lock().unwrap();
+        let (cwd, argv) = started.last().unwrap();
+        assert!(cwd.ends_with("app"));
+        assert!(argv.last().unwrap().contains(&task.id), "the agent is told which task to pick up");
+    }
+    let r = SessionRef { machine: "robin".into(), session: format!("{block}#1"), lines: Some(2) };
+    assert!(batman.d().session_screen(&agent_on(&batman, "block:x#1", "/tmp"), &r).await.is_err(), "an agent cannot read another session's terminal");
+    assert_eq!(batman.d().session_screen(&Caller::human(), &r).await.unwrap().lines().count(), 2);
+    assert!(batman.d().session_stop(&agent_on(&batman, "block:x#1", "/tmp"), &r).await.is_err());
+    batman.d().session_stop(&Caller::human(), &r).await.unwrap();
+    assert_eq!(robin.sessions.stopped.lock().unwrap().len(), 1);
+    stop(vec![batman, alfred, robin]).await;
+}

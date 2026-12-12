@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { daemon, get, message, post } from "../../shared/api";
 import { ago } from "../../shared/format";
+import { StartSession } from "./Sessions";
 import type { Fleet, Task, TaskStatus } from "../../shared/types";
 
 const COLUMNS: { status: TaskStatus; label: string; glyph: string }[] = [
@@ -151,7 +152,9 @@ function NewTask({ onDone, onCancel }: { onDone: (t: Task) => void; onCancel: ()
   );
 }
 
-function Detail({ id, names, now, onClose, onChanged }: { id: string; names: Names; now: number; onClose: () => void; onChanged: () => void }) {
+function Detail({ id, names, now, fleet, onClose, onChanged }: { id: string; names: Names; now: number; fleet: Fleet | null; onClose: () => void; onChanged: () => void }) {
+  const [starting, setStarting] = useState(false);
+  const [started, setStarted] = useState("");
   const [task, setTask] = useState<Task | null>(null);
   const [error, setError] = useState("");
   const [comment, setComment] = useState("");
@@ -224,7 +227,18 @@ function Detail({ id, names, now, onClose, onChanged }: { id: string; names: Nam
       {task.summary && <p className="prose"><strong>Summary:</strong> {task.summary}</p>}
       {task.handoff_note && <p className="prose"><strong>Handoff note:</strong> {task.handoff_note}</p>}
 
+      {started && (
+        <p className="notice" role="status">
+          <span aria-hidden="true">✓</span> {started}
+        </p>
+      )}
+      {starting && fleet && <StartSession fleet={fleet} task={task.id} repo={task.repo} onCancel={() => setStarting(false)} onDone={(t) => (setStarting(false), setStarted(t))} />}
       <div className="actions">
+        {!task.owner && !closed && fleet && !starting && (
+          <button className="strong" onClick={() => setStarting(true)}>
+            Start a session on this task
+          </button>
+        )}
         <button onClick={() => act("change the task", () => go("update", { auto_reassign: !task.auto_reassign }))}>{task.auto_reassign ? "Stop auto-reassign" : "Auto-reassign if its machine goes offline"}</button>
         {task.status === "backlog" && <button onClick={() => act("move the task", () => go("update", { status: "ready" }))}>Move to Ready</button>}
         {task.status === "ready" && <button onClick={() => act("move the task", () => go("update", { status: "backlog" }))}>Move to Backlog</button>}
@@ -444,7 +458,7 @@ export function Tasks({ fleet, solo }: { fleet: Fleet | null; solo?: boolean }) 
             );
           })}
         </section>
-        {open && <Detail key={open} id={open} names={names} now={now} onClose={() => setOpen(null)} onChanged={load} />}
+        {open && <Detail key={open} id={open} names={names} now={now} fleet={fleet} onClose={() => setOpen(null)} onChanged={load} />}
       </div>
     </section>
   );

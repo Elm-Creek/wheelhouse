@@ -8,6 +8,7 @@ pub mod approvals;
 pub mod audit;
 pub mod drift;
 pub mod keys;
+pub mod control;
 pub mod memory;
 pub mod network;
 pub mod presence;

@@ -26,6 +26,10 @@ pub trait SessionAdapter: Send + Sync {
     async fn start(&self, cwd: &Path, argv: &[String], label: &str) -> Result<String>;
     /// Ask the agent in a session to exit. The terminal may stay open.
     async fn stop(&self, session: &str) -> Result<()>;
+    /// What a session's terminal shows: its last `lines` lines of text.
+    async fn screen(&self, _session: &str, _lines: usize) -> Result<String> {
+        anyhow::bail!("this machine cannot read a session's terminal")
+    }
     /// Tokens a session has used since `since_ms`, where its agent keeps records we can read.
     async fn usage(&self, session: &Session, since_ms: u64) -> Option<crate::usage::Usage> {
         match session.agent.as_str() {
@@ -95,6 +99,9 @@ impl SessionAdapter for FakeSessions {
     async fn key(&self, session: &str, key: &str) -> Result<()> {
         self.sent.lock().unwrap().push((session.to_string(), format!("<{key}>")));
         Ok(())
+    }
+    async fn screen(&self, session: &str, lines: usize) -> Result<String> {
+        Ok((1..=lines.min(3)).map(|i| format!("{session} line {i}")).collect::<Vec<_>>().join("\n"))
     }
     async fn stop(&self, session: &str) -> Result<()> {
         self.stopped.lock().unwrap().push(session.to_string());
@@ -318,6 +325,12 @@ impl SessionAdapter for Rex {
 
     async fn stop(&self, session: &str) -> Result<()> {
         self.send(session, "/exit").await
+    }
+
+    async fn screen(&self, session: &str, lines: usize) -> Result<String> {
+        let out = crate::run(&self.bin, &["--autostart=false", "capture", "-b", block_of(session), "--trim"], CALL).await?;
+        let all: Vec<&str> = out.lines().collect();
+        Ok(all[all.len().saturating_sub(lines)..].join("\n"))
     }
 }
 
