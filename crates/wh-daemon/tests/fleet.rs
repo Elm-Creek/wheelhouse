@@ -172,7 +172,8 @@ async fn partitioned_machine_catches_up_without_help() {
     let digest = batman.d().store.digest().unwrap();
     assert!(digest.events >= 900);
     for n in all {
-        assert_eq!(n.d().store.verify_all().unwrap(), Ok(digest.events), "{} holds a log that fails verification", n.d().name);
+        // The logs go on growing while this runs, so a count at or past the one just taken is right.
+        assert!(n.d().store.verify_all().unwrap().is_ok_and(|events| events >= digest.events), "{} holds a log that fails verification", n.d().name);
     }
     // "degraded" is allowed: the machine running the test may itself be short of disk.
     until("alfred to be seen again on batman", Duration::from_secs(10), || {
@@ -1209,6 +1210,8 @@ async fn a_memory_approved_on_one_machine_is_served_on_the_others_and_not_before
     batman.d().memory_reject(&human, &bad.id).unwrap();
     until("the rejection to reach robin", Duration::from_secs(5), || robin.d().memory(&bad.id).is_ok_and(|m| m.status == "rejected")).await;
     assert!(!found(&robin, &elsewhere, "").iter().any(|t| t.contains("push to main")));
+    // The rejected one no longer counts against the session once alfred hears of it.
+    until("the rejection to reach alfred", Duration::from_secs(5), || alfred.d().memory(&bad.id).is_ok_and(|m| m.status == "rejected")).await;
     for i in 0..wh_daemon::memory::HELD_PER_SESSION {
         alfred.d().memory_propose(&on_alfred, note(&format!("Fact number {i} about the shop."))).unwrap();
     }
