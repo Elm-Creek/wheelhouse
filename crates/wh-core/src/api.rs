@@ -866,3 +866,37 @@ pub struct Memory {
     #[serde(default)]
     pub edited: bool,
 }
+
+/// One computer on the private network, as this machine sees it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct NetworkHost {
+    /// Its name on the network.
+    pub host: String,
+    /// Where its daemon would answer.
+    pub addr: String,
+    pub os: String,
+    pub online: bool,
+    /// "member": in this fleet. "ready": runs Wheelhouse, in no fleet.
+    /// "other_fleet": runs Wheelhouse, in a fleet that is not this machine's.
+    /// "removed": was removed from this fleet. "none": no Wheelhouse answered.
+    /// "offline": off or asleep, so nothing is known.
+    pub state: String,
+    /// What its daemon calls itself, when one answered.
+    pub name: String,
+    pub version: String,
+    pub machine_id: String,
+    /// The fleet it is in, when it is not this one.
+    pub fleet_name: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct NetworkView {
+    /// "tailscale", or "fixed" where there is nothing to look at.
+    pub network: String,
+    /// Why the network could not be read, if it could not.
+    pub error: String,
+    pub hosts: Vec<NetworkHost>,
+    /// Members of this fleet that are no longer on the network at all.
+    pub missing: Vec<String>,
+    pub checked_ms: u64,
+}

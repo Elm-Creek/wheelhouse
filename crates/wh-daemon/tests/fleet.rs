@@ -30,6 +30,10 @@ async fn node(name: &str) -> Node {
 }
 
 async fn node_with(name: &str, tweak: impl FnOnce(&mut Config)) -> Node {
+    node_on(name, Arc::new(Fixed("127.0.0.1".parse().unwrap())), tweak).await
+}
+
+async fn node_on(name: &str, network: Arc<dyn wh_adapters::network::Network>, tweak: impl FnOnce(&mut Config)) -> Node {
     // Short path: Unix socket paths are limited to about 100 bytes.
     let home = std::path::PathBuf::from(format!("/tmp/wh-{}-{}", name, hex::encode(wh_core::random_bytes::<4>())));
     let mut cfg = Config::defaults(&home);
@@ -71,7 +75,7 @@ async fn node_with(name: &str, tweak: impl FnOnce(&mut Config)) -> Node {
     tweak(&mut cfg);
     let sessions = Arc::new(FakeSessions::default());
     let presence: Arc<dyn wh_daemon::presence::Presence> = Arc::new(Person::default());
-    let over = Overrides { sessions: Some(sessions.clone()), network: Some(Arc::new(Fixed("127.0.0.1".parse().unwrap()))), exposer: Some(Arc::new(Direct)), presence: Some(presence.clone()), ignore_ancestors: true };
+    let over = Overrides { sessions: Some(sessions.clone()), network: Some(network), exposer: Some(Arc::new(Direct)), presence: Some(presence.clone()), ignore_ancestors: true };
     Node { handle: wh_daemon::start(cfg, over).await.unwrap(), sessions, home }
 }
 
@@ -1202,4 +1206,102 @@ async fn a_memory_approved_on_one_machine_is_served_on_the_others_and_not_before
     assert!(lines.iter().any(|l| l.starts_with("approved memory")) && lines.iter().any(|l| l.starts_with("deleted memory")), "{lines:?}");
     assert!(!lines.iter().any(|l| l.contains("push to main")), "{lines:?}");
     stop(vec![batman, alfred, robin]).await;
+}
+
+/// A private network whose hosts the test names.
+#[derive(Default)]
+struct Lan(std::sync::Mutex<Vec<wh_adapters::network::Host>>);
+
+impl Lan {
+    fn put(&self, name: &str, port: u16, online: bool, mine: bool) {
+        let mut l = self.0.lock().unwrap();
+        l.retain(|h| h.name != name);
+        l.push(wh_adapters::network::Host { name: name.into(), ip: "127.0.0.1".parse().unwrap(), online, os: "macOS".into(), mine, port: Some(port) });
+    }
+    fn drop_host(&self, name: &str) {
+        self.0.lock().unwrap().retain(|h| h.name != name);
+    }
+}
+
+#[async_trait::async_trait]
+impl wh_adapters::network::Network for Lan {
+    fn name(&self) -> &'static str {
+        "test"
+    }
+    async fn self_ip(&self) -> anyhow::Result<std::net::IpAddr> {
+        Ok("127.0.0.1".parse().unwrap())
+    }
+    async fn hosts(&self) -> anyhow::Result<Vec<wh_adapters::network::Host>> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+fn port(n: &Node) -> u16 {
+    n.addr().rsplit(':').next().unwrap().parse().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_network_view_sorts_this_persons_computers_by_where_they_stand() {
+    let lan = Arc::new(Lan::default());
+    let batman = node_on("batman", lan.clone(), |_| {}).await;
+    let robin_lan = Arc::new(Lan::default());
+    let (alfred, robin, other, guest) = (node("alfred").await, node_on("robin", robin_lan.clone(), |_| {}).await, node("other").await, node("guest").await);
+    batman.d().init_fleet("test").unwrap();
+    other.d().init_fleet("elsewhere").unwrap();
+    // A port nothing listens on: a computer without Wheelhouse.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    lan.put("alfred", port(&alfred), true, true);
+    lan.put("robin", port(&robin), true, true);
+    lan.put("other", port(&other), true, true);
+    lan.put("laptop", closed, true, true);
+    lan.put("old-mini", closed, false, true);
+    lan.put("guest", port(&guest), true, false);
+    robin_lan.put("batman", port(&batman), true, true);
+
+    let state = |v: &wh_core::api::NetworkView, host: &str| v.hosts.iter().find(|h| h.host == host).map(|h| h.state.clone()).unwrap_or_else(|| "absent".into());
+    let v = batman.d().network_view(true).await;
+    assert_eq!(v.error, "");
+    assert_eq!(state(&v, "alfred"), "ready");
+    assert_eq!(state(&v, "robin"), "ready");
+    assert_eq!(state(&v, "other"), "other_fleet");
+    assert_eq!(v.hosts.iter().find(|h| h.host == "other").unwrap().fleet_name, "elsewhere");
+    assert_eq!(state(&v, "laptop"), "none");
+    assert_eq!(state(&v, "old-mini"), "offline");
+    assert_eq!(state(&v, "guest"), "absent", "another person's computer on the network is not listed");
+    assert!(v.missing.is_empty());
+    assert_eq!(v.hosts[0].state, "ready", "machines that can be added come first");
+
+    // Seeing a machine admits nothing: it joins with a code, as before.
+    assert_eq!(batman.d().members().unwrap().active().count(), 1);
+    // A machine in no fleet sees the fleet it could join.
+    let rv = robin.d().network_view(true).await;
+    assert_eq!(state(&rv, "batman"), "other_fleet");
+    assert_eq!(rv.hosts[0].fleet_name, "test");
+
+    let code = batman.d().pair_code().unwrap().code;
+    alfred.d().join(&batman.addr(), &code).await.unwrap();
+    until("batman to see alfred as a member", Duration::from_secs(5), || batman.d().members().unwrap().active().count() == 2).await;
+    // The last look is kept for a few seconds; a fresh one sees the change.
+    assert_eq!(state(&batman.d().network_view(false).await, "alfred"), "ready");
+    let v = batman.d().network_view(true).await;
+    assert_eq!(state(&v, "alfred"), "member");
+    assert_eq!(state(&v, "robin"), "ready");
+
+    // A member that is switched off is still a member, known by its name.
+    lan.put("alfred", port(&alfred), false, true);
+    let v = batman.d().network_view(true).await;
+    assert_eq!(state(&v, "alfred"), "member");
+    assert!(v.missing.is_empty());
+    // A member that has left the network altogether is named.
+    lan.drop_host("alfred");
+    assert_eq!(batman.d().network_view(true).await.missing, vec!["alfred".to_string()]);
+
+    // Removed from the fleet, it is no longer a member, and is shown as removed.
+    lan.put("alfred", port(&alfred), true, true);
+    assert!(batman.d().remove_machine(&agent_on(&batman, "block:x#1", "/tmp"), "alfred").is_err(), "an agent cannot remove a machine");
+    batman.d().remove_machine(&Caller::human(), "alfred").unwrap();
+    let v = batman.d().network_view(false).await;
+    assert_eq!(state(&v, "alfred"), "removed");
+    assert!(v.missing.is_empty());
+    stop(vec![batman, alfred, robin, other, guest]).await;
 }

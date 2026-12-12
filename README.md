@@ -41,6 +41,16 @@ wheelhouse join <code>        # on the new machine
 wheelhouse dash               # live dashboard in the terminal
 ```
 
+Which machines are in the fleet is expected to change. `wheelhouse network`
+(and the Machines tab of Wheelhouse Control) lists your own computers on the
+Tailscale network and where each stands: in this fleet, running Wheelhouse
+and ready to be added, in another fleet, without Wheelhouse, or off. Only
+computers signed in to Tailscale as you are listed. Finding a machine admits
+nothing: it still joins with a one-time code, which the Machines tab makes
+with "Add to this fleet" and the new machine's Control app takes in its
+first screen. `wheelhouse remove <machine>` or "Remove from fleet…" takes
+one out; a removed machine cannot rejoin yet.
+
 Upgrading: run `scripts/install.sh` again. On macOS the new daemon is a
 different program as far as the keychain is concerned, so it waits until you
 answer two keychain prompts with "Always Allow" (its database key and its

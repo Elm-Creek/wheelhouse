@@ -188,6 +188,13 @@ pub struct Hello {
     pub version: String,
     pub name: String,
     pub initialized: bool,
+    /// Absent from daemons older than the network view.
+    #[serde(default)]
+    pub machine_id: String,
+    #[serde(default)]
+    pub fleet_id: Option<String>,
+    #[serde(default)]
+    pub fleet_name: Option<String>,
 }
 
 /// Proof that the sender knows the one-time pairing code.

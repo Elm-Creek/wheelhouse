@@ -13,6 +13,12 @@ pub struct Host {
     pub name: String,
     pub ip: IpAddr,
     pub online: bool,
+    /// "macOS", "linux" or "windows".
+    pub os: String,
+    /// Signed in to the network as the same person as this machine.
+    pub mine: bool,
+    /// Where its daemon listens, when that is not the usual port.
+    pub port: Option<u16>,
 }
 
 #[async_trait]
@@ -48,6 +54,8 @@ struct TsNode {
     os: String,
     #[serde(default)]
     online: bool,
+    #[serde(default, rename = "UserID")]
+    user_id: u64,
 }
 
 impl Tailscale {
@@ -74,13 +82,14 @@ impl Network for Tailscale {
 
     async fn hosts(&self) -> Result<Vec<Host>> {
         let st = self.status().await?;
+        let me = st.this.user_id;
         Ok(st
             .peer
             .into_values()
             .filter(|p| matches!(p.os.as_str(), "macOS" | "linux" | "windows"))
             .filter_map(|p| {
                 let label = p.dns_name.split('.').next().unwrap_or("").to_string();
-                Some(Host { name: if label.is_empty() { p.host_name } else { label }, ip: v4(&p.tailscale_ips)?, online: p.online })
+                Some(Host { name: if label.is_empty() { p.host_name } else { label }, ip: v4(&p.tailscale_ips)?, online: p.online, mine: p.user_id == me, os: p.os, port: None })
             })
             .collect())
     }

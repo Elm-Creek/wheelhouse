@@ -151,6 +151,10 @@ impl Client {
         self.post("/v1/join", &json!({"addr": addr, "code": code})).await
     }
 
+    pub async fn network(&self) -> Result<wh_core::api::NetworkView> {
+        self.get("/v1/network?fresh=true").await
+    }
+
     pub async fn discover(&self) -> Result<Value> {
         self.get("/v1/discover").await
     }

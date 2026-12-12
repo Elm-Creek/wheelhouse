@@ -77,6 +77,9 @@ enum Cmd {
     Remove { machine: String },
     /// Find Wheelhouse daemons on the private network.
     Discover,
+    /// Your computers on the private network: which are in the fleet, which
+    /// run Wheelhouse and could be added, and which do not run it.
+    Network,
     /// Work with the task board.
     Task {
         #[command(subcommand)]
@@ -725,6 +728,38 @@ async fn run(cli: Cli) -> Result<()> {
                 return print_json(&r);
             }
             println!("Removed {} from the fleet.", r["removed"].as_str().unwrap_or(&machine));
+        }
+        Cmd::Network => {
+            let v = c.network().await?;
+            if json {
+                return print_json(&v);
+            }
+            if !v.error.is_empty() {
+                bail!("cannot read the private network: {}", v.error);
+            }
+            if v.hosts.is_empty() {
+                println!("No other computers of yours are on the private network ({}).", v.network);
+            }
+            let w = v.hosts.iter().map(|h| h.host.len()).max().unwrap_or(0).max(8);
+            for h in &v.hosts {
+                let what = match h.state.as_str() {
+                    "member" if h.online => "in this fleet".to_string(),
+                    "member" => "in this fleet, off or asleep".to_string(),
+                    "ready" => format!("can be added: runs Wheelhouse {}, in no fleet", h.version),
+                    "other_fleet" if h.fleet_name.is_empty() => format!("runs Wheelhouse {}, in another fleet", h.version),
+                    "other_fleet" => format!("runs Wheelhouse {}, in the fleet \"{}\"", h.version, h.fleet_name),
+                    "removed" => "was removed from this fleet".to_string(),
+                    "none" => "no Wheelhouse".to_string(),
+                    _ => "off or asleep".to_string(),
+                };
+                println!("{:<w$}  {}", h.host, what);
+            }
+            for name in &v.missing {
+                println!("{name:<w$}  in this fleet, but no longer on the private network");
+            }
+            if let Some(h) = v.hosts.iter().find(|h| h.state == "ready") {
+                println!("\nTo add {}: run `wheelhouse pair` here, then `wheelhouse join <code>` on {}.", h.host, h.host);
+            }
         }
         Cmd::Discover => {
             let r = c.discover().await?;

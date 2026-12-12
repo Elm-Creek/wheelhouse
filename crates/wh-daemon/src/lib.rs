@@ -9,6 +9,7 @@ pub mod audit;
 pub mod drift;
 pub mod keys;
 pub mod memory;
+pub mod network;
 pub mod presence;
 pub mod preview;
 pub mod config;
@@ -87,6 +88,8 @@ pub struct Daemon {
     pub(crate) clock: Clock,
     pub(crate) members: RwLock<Option<Members>>,
     pub(crate) offer: Mutex<Option<Offer>>,
+    /// The last look at the private network, kept for a few seconds.
+    pub(crate) scan: Mutex<Option<(Instant, wh_core::api::NetworkView)>>,
     pub(crate) http: reqwest::Client,
     pub(crate) wake: Notify,
     pub(crate) hardware: String,
@@ -258,6 +261,7 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
         store,
         members: RwLock::new(None),
         offer: Mutex::new(None),
+        scan: Mutex::new(None),
         http,
         wake: Notify::new(),
         hardware,

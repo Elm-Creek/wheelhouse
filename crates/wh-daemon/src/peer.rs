@@ -176,7 +176,16 @@ async fn preview_revoke(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: 
 }
 
 async fn hello(State(d): State<Arc<Daemon>>) -> Json<Hello> {
-    Json(Hello { product: "wheelhouse".into(), version: crate::VERSION.into(), name: d.name.clone(), initialized: d.initialized() })
+    let m = d.members();
+    Json(Hello {
+        product: "wheelhouse".into(),
+        version: crate::VERSION.into(),
+        name: d.name.clone(),
+        initialized: m.is_some(),
+        machine_id: d.id.clone(),
+        fleet_id: m.as_ref().map(|m| m.fleet_id.clone()),
+        fleet_name: m.map(|m| m.fleet_name),
+    })
 }
 
 async fn sync(State(d): State<Arc<Daemon>>, headers: HeaderMap, body: Bytes) -> Result<Json<SyncResponse>, ApiErr> {

@@ -3,6 +3,7 @@ import { AppIcon, Wordmark } from "../../shared/Brand";
 import { get, message, post } from "../../shared/api";
 import { ago, bytes, pct } from "../../shared/format";
 import { Chat } from "./Chat";
+import { Join, Network } from "./Network";
 import { Memory } from "./Memory";
 import { Jobs } from "./Jobs";
 import { Tasks } from "./Tasks";
@@ -331,14 +332,7 @@ export function App() {
         </p>
       )}
 
-      {fleet && machines.length === 0 && !error && (
-        <section className="card onboarding">
-          <h2>This machine isn't in a fleet yet</h2>
-          <p>
-            Start a fleet here with <code>wheelhouse init</code>, or join an existing one: run <code>wheelhouse pair</code> on a machine that's already in it, then <code>wheelhouse join &lt;code&gt;</code> here.
-          </p>
-        </section>
-      )}
+      {fleet && machines.length === 0 && !error && <Join />}
 
       {machines.length > 0 && !SOLO_TASKS && (
         <nav className="tabs" aria-label="Sections">
@@ -377,6 +371,8 @@ export function App() {
               <MachineCard key={m.id} machine={m} />
             ))}
           </section>
+
+          <Network fleet={fleet!} />
 
           <section className="card sessions" aria-labelledby="sessions-title">
             <h2 id="sessions-title">Sessions</h2>

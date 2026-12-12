@@ -24,6 +24,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/pair/code", post(pair_code))
         .route("/v1/join", post(join))
         .route("/v1/discover", get(discover))
+        .route("/v1/network", get(network))
         .route("/v1/events", get(events))
         .route("/v1/log/digest", get(digest))
         .route("/v1/log/verify", get(verify))
@@ -129,7 +130,7 @@ async fn discover(State(d): State<Arc<Daemon>>) -> Res<Value> {
     let probes = hosts.into_iter().filter(|h| h.online).map(|h| {
         let d = d.clone();
         async move {
-            let addr = format!("{}:{}", h.ip, d.cfg.port);
+            let addr = format!("{}:{}", h.ip, h.port.unwrap_or(d.cfg.port));
             let fut = d.http.get(format!("http://{addr}/peer/v1/hello")).timeout(Duration::from_millis(1500)).send();
             let hello: wh_sync::Hello = fut.await.ok()?.json().await.ok()?;
             (hello.product == "wheelhouse").then(|| json!({"host": h.name, "addr": addr, "name": hello.name, "version": hello.version, "in_fleet": hello.initialized}))
@@ -137,6 +138,17 @@ async fn discover(State(d): State<Arc<Daemon>>) -> Res<Value> {
     });
     let found: Vec<Value> = futures::future::join_all(probes).await.into_iter().flatten().collect();
     Ok(Json(json!({"network": d.network.name(), "daemons": found})))
+}
+
+#[derive(Deserialize)]
+struct NetworkQuery {
+    #[serde(default)]
+    fresh: bool,
+}
+
+/// Every computer of this person's on the private network, and where each stands.
+async fn network(State(d): State<Arc<Daemon>>, Query(q): Query<NetworkQuery>) -> Res<wh_core::api::NetworkView> {
+    Ok(Json(d.network_view(q.fresh).await))
 }
 
 #[derive(Deserialize)]
@@ -197,22 +209,7 @@ struct Remove {
 }
 
 async fn remove(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(req): Json<Remove>) -> Res<Value> {
-    d.human(&caller(&h), &format!("remove the machine {} from the fleet", req.machine), true).map_err(|e| bad(e.to_string()))?;
-    let view = crate::view::fleet(&d)?;
-    let want = req.machine.trim().to_lowercase();
-    let hits: Vec<_> = view.machines.iter().filter(|m| m.name.to_lowercase() == want || (want.len() >= 6 && m.id.starts_with(&want))).collect();
-    let target = match hits.as_slice() {
-        [one] => *one,
-        [] => return Err(bad(format!("no machine named \"{}\" in this fleet", req.machine))),
-        _ => return Err(bad(format!("\"{}\" matches more than one machine; use its id", req.machine))),
-    };
-    if target.is_self {
-        return Err(bad("a machine cannot remove itself; remove it from another machine"));
-    }
-    let final_seq = d.store.head(&target.id)?.map(|h| h.0).unwrap_or(0);
-    d.append(Author::human(), wh_sync::KIND_MACHINE_REMOVED, &wh_sync::MachineRemoved { machine: target.id.clone(), final_seq })?;
-    d.store.state_forget(&target.id)?;
-    Ok(Json(json!({"removed": target.name, "id": target.id, "final_seq": final_seq})))
+    Ok(Json(d.remove_machine(&caller(&h), &req.machine).map_err(|e| bad(e.to_string()))?))
 }
 
 // ---- tasks ----

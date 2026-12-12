@@ -609,3 +609,32 @@ label.check {
 .memory-form textarea {
   width: 100%;
 }
+
+.network > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+}
+.network-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--navy-line);
+}
+.network-row p {
+  margin: 0;
+}
+.network-row .actions {
+  align-items: center;
+}
+.network-row.is-ready > p:first-child {
+  flex: 1 1 20rem;
+}
+.network-code code {
+  font-weight: 600;
+  user-select: all;
+}

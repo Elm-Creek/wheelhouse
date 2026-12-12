@@ -413,3 +413,23 @@ export type Memory = {
   decided_ms: number;
   edited: boolean;
 };
+
+export type NetworkHost = {
+  host: string;
+  addr: string;
+  os: string;
+  online: boolean;
+  state: "member" | "ready" | "other_fleet" | "removed" | "none" | "offline";
+  name: string;
+  version: string;
+  machine_id: string;
+  fleet_name: string;
+};
+
+export type NetworkView = {
+  network: string;
+  error: string;
+  hosts: NetworkHost[];
+  missing: string[];
+  checked_ms: number;
+};
