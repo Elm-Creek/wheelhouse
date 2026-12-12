@@ -1283,7 +1283,7 @@ mod tests {
             hashes.push(items);
         }
         assert_eq!(hashes[0], hashes[1]);
-        let home = base.join("chris");
+        let home = base.join("alex");
         std::fs::write(
             home.join(".claude/skills/deploy/scripts/go.sh"),
             "#!/bin/sh\necho went\n",
