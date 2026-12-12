@@ -47,6 +47,9 @@ const SOLO_TASKS = location.hash === "#tasks-window";
 
 const SUBTITLE: Partial<Record<Tab, string>> = {
   needs: "Everything waiting on you, from every page",
+  search: "Tasks, chat, memory, jobs and the timeline at once",
+  settings: "This machine, notifications, updates and backups",
+  usage: "What the agents have used, what it would cost, and how close each account is to its limit",
   tasks: "Work waiting to be picked up. Work that starts by itself is under Queue and schedules",
   chat: "Messages between you and agents",
   alerts: "Problems with machines, limits and jobs. Requests from agents are under Needs you",

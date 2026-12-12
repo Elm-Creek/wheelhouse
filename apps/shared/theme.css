@@ -995,8 +995,15 @@ h2 + .table-wrap,
 .picture:focus-within .picture-hint {
   opacity: 1;
 }
+.picture {
+  width: 52px;
+  height: 52px;
+}
 .picture input[type="file"] {
-  position: static;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 .network-how {
   display: block;

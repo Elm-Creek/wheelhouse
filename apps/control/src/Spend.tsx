@@ -119,8 +119,8 @@ export function Spend({ data, onChanged }: { data: UsageView; onChanged: () => v
                 <g key={d.day} onMouseEnter={() => setHover(i)}>
                   <rect x={L + i * slot} y={T} width={slot} height={H - T - B} fill="transparent" />
                   {h > 0 && <path className={i === hover ? "bar on" : "bar"} d={bar(x, w, h)} />}
-                  {(i === 0 || last || (days.length - 1 - i) % 7 === 0) && (
-                    <text x={x + w / 2} y={H - 6} textAnchor={i === 0 ? "start" : last ? "end" : "middle"}>
+                  {(days.length - 1 - i) % 7 === 0 && (
+                    <text x={x + w / 2} y={H - 6} textAnchor={last ? "end" : "middle"}>
                       {label(d.day)}
                     </text>
                   )}

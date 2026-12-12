@@ -349,3 +349,79 @@ served, not out of their reach. Search is by matching words. Nothing is
 distilled from sessions automatically: a note exists because an agent chose
 to propose it or you wrote it. This is separate from the memory files Claude
 Code keeps per project, which it does not touch.
+
+## Running the fleet from the app
+
+**Needs you** is the first page: permission requests, agents waiting for an
+answer, memory notes to review, finished work to check, and problems, in one
+list. Alerts holds only problems; Timeline is the record and never needs an
+answer.
+
+**Sessions.** On Machines, *Start a session* starts Claude Code or Codex in a
+repository on any machine that is up, optionally in a fresh worktree; a task's
+detail has the same, and tells the agent which task to claim. *View* on a
+session shows the last 300 lines of its terminal, refreshed every two seconds
+with secret-looking text masked, and can ask the agent to exit. All three are
+the human's: an agent cannot start agents or read another session's terminal.
+The terminal text is read on request and never written to the log.
+
+**Search** (the box above Needs you, or `GET /v1/search?q=`) looks through
+tasks, chat, shared memory, jobs and the recent timeline at once. Every word
+must appear.
+
+**Tasks** carry an optional due day and a list of tasks to wait for
+(`--due 2026-12-24 --after T-abc123`). A task that waits is not offered to
+agents and they cannot claim it until what it waits for is done. On the board,
+drag a card to Backlog, Ready or Done, or use *Select several* to move,
+finish or re-prioritise many at once.
+
+**Jobs** can be changed in place (`POST /v1/jobs/{id}`); a job stopped at its
+token budget offers to raise it.
+
+**Cost.** Tokens and quota charts the estimated cost per day for 30 days. A
+daily and a monthly limit in dollars can be set there; passing one raises a
+notice and stops nothing.
+
+**Memory upkeep.** A note can have a last day, after which agents are no longer
+given it. Each note shows how often agents were given it and when last. Two
+approved notes for the same place that share most of their words are flagged
+so a person can check they agree; Wheelhouse cannot itself tell a repeat from
+a contradiction.
+
+**Settings** holds where each machine asks you to confirm it is you, this
+machine's settings (written to `config.toml`, other lines kept; the daemon
+restarts to use them), notifications, role tags, versions and backups.
+
+## Changing the fleet
+
+`wheelhouse network` and the Machines page list your own computers on the
+private network and where each stands. A machine that was removed is told so
+the next time it tries to sync. `wheelhouse reset` (or *Reset this machine*)
+deletes that machine's copy of the log and gives it a new identity, after
+which it joins with a pairing code like any new machine. Other machines lose
+nothing.
+
+`wheelhouse update-fleet [machine…]` (or Settings → Wheelhouse version) sends
+this machine's `wheelhoused`, `wheelhouse` and `wh` to the other machines.
+Each checks the sender is a member, that every file matches the hash in the
+signed request, and that the programs are for its own system and processor;
+it then signs the daemon with its local identity, swaps the files and
+restarts. It is asked for every time. It does not rebuild the desktop app.
+Builds are told apart by version and commit, shown on that page.
+
+## Backups
+
+`wheelhouse backup [folder]` writes every log entry to a `.whlog` file (one
+JSON entry per line, readable only by you, **not encrypted**; it holds task,
+chat and memory text and no secret values). `wheelhouse restore FILE` adds the
+entries this machine is missing, checking each exactly as one arriving from
+another machine; it never replaces or removes anything and refuses a file
+from another fleet.
+
+## Linux
+
+Human-only actions on Linux show a zenity or kdialog password dialog naming
+the action, and check the password with `unix_chkpwd`. With no screen session
+or no dialog program the action is refused; route that machine's questions to
+one you sit at with `wheelhouse confirm here <machine>`. This path is covered
+by unit tests of its logic only; it has not been run on a Linux machine.
