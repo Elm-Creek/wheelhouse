@@ -11,6 +11,7 @@ mod memory;
 mod service;
 mod setup;
 mod tasks;
+mod upgrade;
 
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
@@ -248,6 +249,15 @@ enum Cmd {
     },
     /// Start the daemon at login and keep it running.
     Install,
+    /// Move this machine to the latest release: download it, check it, replace the programs and restart the daemon.
+    Upgrade {
+        /// Only say whether a newer release exists
+        #[arg(long)]
+        check: bool,
+        /// A release to install instead of the latest, such as v0.1.0
+        #[arg(long)]
+        version: Option<String>,
+    },
     /// Stop the daemon and stop starting it at login. Data is kept.
     Uninstall,
     /// Restart the daemon.
@@ -987,6 +997,7 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Agents { cmd: AgentsCmd::Uninstall } => agents::uninstall()?,
         Cmd::Setup { check } => setup::run(&c, &home, check, json).await?,
         Cmd::Install => service::install(&home)?,
+        Cmd::Upgrade { check, version } => upgrade::run(check, version)?,
         Cmd::Uninstall => service::uninstall()?,
         Cmd::Restart => service::restart()?,
     }

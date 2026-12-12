@@ -119,7 +119,7 @@ impl Daemon {
                 row.detail = "offline; update it when it is back".into();
             } else if (m.os.as_str(), m.arch.as_str()) != (me.os.as_str(), me.arch.as_str()) {
                 row.detail = format!(
-                    "a different kind of machine ({} {}); build Wheelhouse there",
+                    "a different kind of machine ({} {}); run 'wheelhouse upgrade' there",
                     m.os, m.arch
                 );
             } else {
@@ -260,6 +260,12 @@ impl Daemon {
             );
         }
         let dir = self.programs_dir()?;
+        if dir.components().any(|c| c.as_os_str() == "Cellar") {
+            bail!(
+                "Wheelhouse on {} is managed by Homebrew; run 'brew upgrade wheelhouse && wheelhouse install' there",
+                self.name
+            );
+        }
         // Everything is checked and made ready beside its target before anything is replaced.
         for (name, sha) in &a.files {
             let bytes = tokio::fs::read(stage.join(name))

@@ -460,12 +460,21 @@ deletes that machine's copy of the log and gives it a new identity, after
 which it joins with a pairing code like any new machine. Other machines lose
 nothing.
 
+`wheelhouse upgrade` moves one machine to the latest release: it downloads
+the release for that machine, checks it against the published checksum,
+replaces the programs where they are and restarts the daemon.
+`wheelhouse upgrade --check` only says whether a newer release exists. A
+Homebrew install is upgraded with `brew upgrade wheelhouse && wheelhouse
+install` instead.
+
 `wheelhouse update-fleet [machine…]` (or Settings → Wheelhouse version) sends
 this machine's `wheelhoused`, `wheelhouse` and `wh` to the other machines.
 Each checks the sender is a member, that every file matches the hash in the
 signed request, and that the programs are for its own system and processor;
 it then signs the daemon with its local identity, swaps the files and
-restarts. It is asked for every time. It does not rebuild the desktop app.
+restarts. It is asked for every time. It does not rebuild the desktop app,
+and it skips machines of another kind and Homebrew installs, which upgrade
+themselves as above.
 Builds are told apart by version and commit, shown on that page.
 
 ## Backups

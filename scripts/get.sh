@@ -85,6 +85,9 @@ if [ "${WHEELHOUSE_NO_SERVICE:-0}" != 1 ]; then
   "$BIN/wheelhouse" install
 fi
 
+# An upgrade ('wheelhouse upgrade' sets this) ends here.
+[ "${WHEELHOUSE_UPGRADE:-0}" = 1 ] && exit 0
+
 case ":$PATH:" in
   *":$BIN:"*) run="wheelhouse" ;;
   *)
