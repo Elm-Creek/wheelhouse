@@ -179,6 +179,7 @@ fn describe(ev: &Event, names: &HashMap<String, String>) -> Option<(&'static str
         "task.handed_off" => ("handoff", format!("{task} moved to {}", name(str_of(p, "to_machine")))),
         "task.wip" => ("handoff", format!("copied work in progress on {task} to {}", name(str_of(p, "holder")))),
         "task.reassign" => ("handoff", format!("taking over {task} from a machine that went offline")),
+        "task.reassign_failed" => ("handoff", format!("could not take over {task}")),
         "handoff.started" => ("handoff", format!("started sending a session to {}", name(str_of(p, "to")))),
         "handoff.completed" => ("handoff", "handoff completed".into()),
         "handoff.failed" => ("handoff", format!("handoff failed: {}", clip(&s("error"), 200))),

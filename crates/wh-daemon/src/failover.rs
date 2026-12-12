@@ -16,6 +16,13 @@ use wh_core::Author;
 
 pub const WIP: &str = "task.wip";
 pub const REASSIGN: &str = "task.reassign";
+/// A machine that said it would take a task over could not. Its word no
+/// longer stands, and the next machine in line may take the task.
+pub const REASSIGN_FAILED: &str = "task.reassign_failed";
+
+/// How much longer a machine without the latest copy of the work waits for
+/// the machine that holds it, counted in turns.
+const TURNS_FOR_THE_HOLDER: u64 = 10;
 
 /// A copy of a task's work in progress now sits on `holder`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -123,38 +130,72 @@ impl Daemon {
                 continue;
             }
             let agent = if t.lapsed_agent.is_empty() { "claude-code" } else { t.lapsed_agent.as_str() };
-            let holder = self.store.events_by_kind(WIP)?.into_iter().filter_map(|e| e.payload_as::<Wip>().ok()).filter(|w| w.task == t.id).last().map(|w| w.holder);
+            let latest = self.store.events_by_kind(WIP)?.into_iter().filter_map(|e| e.payload_as::<Wip>().ok()).filter(|w| w.task == t.id).last();
+            let holder = latest.as_ref().map(|w| w.holder.clone());
             let order = self.takers(t, agent, holder.as_deref(), &t.lapsed_from)?;
             let Some(place) = order.iter().position(|m| *m == self.id) else { continue };
             // The first in line goes at once; the others step in only if it has not.
+            // A machine without the latest copy of the work gives the one that
+            // has it much longer: starting from the right work matters more
+            // than starting a little sooner.
+            let behind = latest.as_ref().is_some_and(|w| self.wip_commit(&t.id).as_deref() != Some(w.commit.as_str()));
+            let turns = if behind && place > 0 { place as u64 * TURNS_FOR_THE_HOLDER } else { place as u64 };
             let waited = now.saturating_sub(t.updated_ms);
-            if waited < place as u64 * 4 * self.cfg.timing.lease_check.as_millis() as u64 {
+            if waited < turns * 4 * self.cfg.timing.lease_check.as_millis() as u64 {
                 continue;
             }
-            let claims = |d: &Daemon| -> Result<Option<String>> { Ok(d.store.events_by_kind(REASSIGN)?.into_iter().find(|e| e.payload_as::<Reassign>().is_ok_and(|r| r.task == t.id && r.claim == t.lapsed_claim)).map(|e| e.origin)) };
-            if claims(self)?.is_some() {
-                continue;
+            // Who has said it will take this over, leaving out any that then could not.
+            let claims = |d: &Daemon| -> Result<Option<String>> {
+                let mine = |e: &wh_core::Event| e.payload_as::<Reassign>().is_ok_and(|r| r.task == t.id && r.claim == t.lapsed_claim);
+                let failed: Vec<String> = d.store.events_by_kind(REASSIGN_FAILED)?.into_iter().filter(|e| mine(e)).map(|e| e.origin).collect();
+                Ok(d.store.events_by_kind(REASSIGN)?.into_iter().filter(|e| mine(e)).map(|e| e.origin).find(|o| !failed.contains(o)))
+            };
+            let tried = |d: &Daemon| -> Result<bool> { Ok(d.store.events_by_kind(REASSIGN)?.into_iter().any(|e| e.origin == d.id && e.payload_as::<Reassign>().is_ok_and(|r| r.task == t.id && r.claim == t.lapsed_claim))) };
+            let mut standing = claims(self)?;
+            if standing.is_none() {
+                // Having tried and failed, this machine does not try again.
+                if tried(self)? {
+                    continue;
+                }
+                self.append(Author::daemon(), REASSIGN, &Reassign { task: t.id.clone(), claim: t.lapsed_claim.clone() })?;
+                self.sync_now(Duration::from_millis(1500)).await;
+                standing = claims(self)?;
             }
-            self.append(Author::daemon(), REASSIGN, &Reassign { task: t.id.clone(), claim: t.lapsed_claim.clone() })?;
-            self.sync_now(Duration::from_millis(1500)).await;
-            if claims(self)?.as_deref() != Some(self.id.as_str()) {
+            // Its own word may also come to stand later, when the machine ahead of it could not.
+            if standing.as_deref() != Some(self.id.as_str()) {
                 continue;
             }
             let from = view.machines.iter().find(|m| m.id == t.lapsed_from).map(|m| m.name.clone()).unwrap_or_default();
             match self.resume(t, agent, &from).await {
                 Ok((block, had_copy)) => {
-                    let note = if had_copy { format!("Resumed automatically on {} after {from} went offline, from the last copy of its work.", self.name) } else { format!("Resumed automatically on {} after {from} went offline. No copy of its uncommitted work had reached another machine, so this starts from the last commit here.", self.name) };
+                    let elsewhere = latest.as_ref().filter(|_| behind).map(|w| view.machines.iter().find(|m| m.id == w.holder).map(|m| m.name.clone()).unwrap_or_else(|| "another machine".into()));
+                    let note = match (had_copy, elsewhere) {
+                        (true, None) => format!("Resumed automatically on {} after {from} went offline, from the last copy of its work.", self.name),
+                        (true, Some(h)) => format!("Resumed automatically on {} after {from} went offline, from an earlier copy of its work. The latest copy is on {h}, which did not take the task over.", self.name),
+                        (false, Some(h)) => format!("Resumed automatically on {} after {from} went offline, from the last commit here. A copy of its uncommitted work is on {h}, which did not take the task over.", self.name),
+                        (false, None) => format!("Resumed automatically on {} after {from} went offline. No copy of its uncommitted work had reached another machine, so this starts from the last commit here.", self.name),
+                    };
                     self.append(Author::daemon(), wh_tasks::HANDED_OFF, &wh_tasks::HandedOff { task: t.id.clone(), to_machine: self.id.clone(), to_session: block.clone(), agent: agent.to_string(), note: note.clone() })?;
                     self.alert_raise(&crate::alerts::Raise { key: format!("once:reassigned:{}:{}", t.id, t.lapsed_claim), kind: "reassigned".into(), title: format!("Task {} resumed on {}", t.id, self.name), detail: format!("{}. {note}", t.title), machine: self.id.clone(), session: block, task: t.id.clone(), ..Default::default() })?;
                     tracing::info!(task = %t.id, "took over a task from {from}");
                 }
                 Err(e) => {
                     tracing::warn!(task = %t.id, "could not take over the task: {e:#}");
+                    // Say so, so the next machine in line can try.
+                    self.append(Author::daemon(), REASSIGN_FAILED, &Reassign { task: t.id.clone(), claim: t.lapsed_claim.clone() })?;
                     self.alert_raise(&crate::alerts::Raise { key: format!("once:reassign-failed:{}:{}", t.id, t.lapsed_claim), kind: "task_failed".into(), title: format!("Task {} could not be resumed on {}", t.id, self.name), detail: format!("{e:#}"), machine: self.id.clone(), task: t.id.clone(), ..Default::default() })?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// The snapshot in the copy of a task's work kept here, if there is one.
+    fn wip_commit(&self, task: &str) -> Option<String> {
+        let body = std::fs::read(self.wip_path(task)).ok()?;
+        let meta_len = u64::from_be_bytes(body.get(..8)?.try_into().ok()?) as usize;
+        let p: Package = serde_json::from_slice(body.get(8..8usize.checked_add(meta_len)?)?).ok()?;
+        Some(p.commit)
     }
 
     /// Start a session on the task: from the copy of its work kept here, else from this machine's own clone.

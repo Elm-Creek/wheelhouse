@@ -728,7 +728,9 @@ async fn a_machine_going_dark_raises_an_alert_and_its_task_resumes_elsewhere() {
     until("a copy of the work to reach a peer", Duration::from_secs(15), || !batman.d().store.events_by_kind("task.wip").unwrap().is_empty()).await;
     // Change again: the copy must follow, since it is the last one that counts.
     std::fs::write(repo.join("kept.txt"), "one\nhalf-finished edit\nand more\n").unwrap();
-    until("the newer copy to be recorded", Duration::from_secs(15), || batman.d().store.events_by_kind("task.wip").unwrap().len() >= 2).await;
+    // A second record alone could be the same work copied to the other peer; wait for new work.
+    let snapshots = |n: &Node| n.d().store.events_by_kind("task.wip").unwrap().iter().filter_map(|e| e.payload_as::<serde_json::Value>().ok()).filter_map(|w| w["commit"].as_str().map(str::to_string)).collect::<std::collections::BTreeSet<_>>().len();
+    until("the newer copy to be recorded", Duration::from_secs(15), || snapshots(&batman) >= 2).await;
     until("the logs to agree", Duration::from_secs(10), || converged(&[&batman, &alfred, &robin])).await;
 
     // Power off.
