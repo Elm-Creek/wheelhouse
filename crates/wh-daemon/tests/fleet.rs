@@ -93,6 +93,9 @@ async fn stop(nodes: Vec<Node>) {
 
 /// Wait until `check` holds, or fail after `limit`. Returns how long it took.
 async fn until(what: &str, limit: Duration, mut check: impl FnMut() -> bool) -> Duration {
+    // A shared build machine runs thirty small fleets at once on a few
+    // cores; WH_TEST_PATIENCE stretches every wait there.
+    let limit = limit * std::env::var("WH_TEST_PATIENCE").ok().and_then(|p| p.parse().ok()).unwrap_or(1);
     let start = Instant::now();
     while !check() {
         assert!(start.elapsed() < limit, "timed out after {limit:?} waiting for: {what}");
@@ -629,6 +632,7 @@ async fn token_totals_match_the_agents_record_and_limits_steer_work() {
     // Exactly what the record holds: 400 in, 70 out, 2000 read from cache.
     let want = wh_core::api::Tokens { input: 400, output: 70, cache_read: 2000, ..Default::default() };
     until("batman to show the session's tokens", Duration::from_secs(10), || batman.d().fleet_view().unwrap().sessions.iter().any(|s| s.session.id == "block:a1#7" && s.session.tokens == want)).await;
+    until("robin to hold alfred's day", Duration::from_secs(10), || robin.d().usage_view().unwrap().days.iter().any(|d| d.machine_name == "alfred" && d.tokens == want)).await;
     let v = robin.d().usage_view().unwrap();
     let day: Vec<_> = v.days.iter().filter(|d| d.machine_name == "alfred").collect();
     assert_eq!(day.len(), 1);
