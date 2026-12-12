@@ -71,6 +71,7 @@ export interface Fleet {
   now_ms: number;
   machines: Machine[];
   sessions: Session[];
+  removed?: boolean;
 }
 
 export type TaskStatus = "backlog" | "ready" | "claimed" | "in_progress" | "needs_review" | "done" | "failed";

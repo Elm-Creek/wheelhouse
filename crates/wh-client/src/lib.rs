@@ -175,6 +175,10 @@ impl Client {
         self.post("/v1/machine/tags", &json!({"add": add, "remove": remove})).await
     }
 
+    pub async fn reset(&self) -> Result<Value> {
+        self.post("/v1/reset", &json!({})).await
+    }
+
     pub async fn remove_machine(&self, machine: &str) -> Result<Value> {
         self.post("/v1/machines/remove", &json!({"machine": machine})).await
     }

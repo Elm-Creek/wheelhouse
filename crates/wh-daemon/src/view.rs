@@ -118,5 +118,6 @@ pub(crate) fn fleet(d: &Daemon) -> Result<FleetView> {
         (state_rank(&a.session.state), std::cmp::Reverse(a.session.last_activity_ms))
             .cmp(&(state_rank(&b.session.state), std::cmp::Reverse(b.session.last_activity_ms)))
     });
-    Ok(FleetView { fleet_id: members.fleet_id, fleet_name: members.fleet_name, self_id: d.id.clone(), now_ms: now, machines, sessions })
+    let removed = !members.is_active(&d.id) || d.store.meta_get("removed")?.is_some();
+    Ok(FleetView { fleet_id: members.fleet_id, fleet_name: members.fleet_name, self_id: d.id.clone(), now_ms: now, machines, sessions, removed })
 }

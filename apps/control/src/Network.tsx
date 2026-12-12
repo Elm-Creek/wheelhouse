@@ -129,7 +129,7 @@ export function Network({ fleet }: { fleet: Fleet }) {
       {removed.map((h) => (
         <div className="network-row" key={h.addr}>
           <p>
-            <strong>{h.host}</strong> was removed from this fleet. A removed machine cannot rejoin yet.
+            <strong>{h.host}</strong> was removed from this fleet. To bring it back, open Wheelhouse on {h.host} and choose <em>Reset this machine</em>; it then appears here to be added again.
           </p>
         </div>
       ))}
@@ -137,6 +137,46 @@ export function Network({ fleet }: { fleet: Fleet }) {
       {view && !error && ready.length === 0 && <p className="muted">No computer is waiting to be added. One appears here once Wheelhouse is installed on it and it is on the private network.</p>}
       {none.length > 0 && <p className="muted">Without Wheelhouse: {names(none)}.</p>}
       {off.length > 0 && <p className="muted">Off or asleep: {names(off)}.</p>}
+    </section>
+  );
+}
+
+/** For a machine that was removed, or is leaving: forget the fleet so it can join one again. */
+export function Reset({ name, removed }: { name: string; removed: boolean }) {
+  const [sure, setSure] = useState(false);
+  const [fail, setFail] = useState("");
+  const [gone, setGone] = useState(false);
+  return (
+    <section className="card network" aria-labelledby="reset-title">
+      <h2 id="reset-title">{removed ? `${name} was removed from this fleet` : `Take ${name} out of this fleet`}</h2>
+      <p className="muted">
+        {removed ? "Nothing it does is accepted by the other machines any more. " : ""}Resetting deletes this machine's copy of the fleet's log and gives it a new identity, so it can join this fleet again or another one. The other machines keep everything.
+        {!removed && " Afterwards, remove it from the fleet on another machine too."} Repositories and agent settings on this machine are not touched.
+      </p>
+      {fail && (
+        <p className="banner" role="alert">
+          <span aria-hidden="true">✕</span> Can't reset: {fail}
+        </p>
+      )}
+      {gone ? (
+        <p className="notice" role="status">
+          <span aria-hidden="true">✓</span> Reset. The daemon is restarting; this window shows the joining screen in a few seconds.
+        </p>
+      ) : sure ? (
+        <p className="actions" role="alertdialog" aria-label="Reset this machine">
+          <span>Delete this machine's copy of the log and give it a new identity?</span>
+          <button className="danger" onClick={() => post("/v1/reset").then(() => setGone(true)).catch((e) => (setFail(message(e)), setSure(false)))}>
+            Yes, reset {name}
+          </button>
+          <button onClick={() => setSure(false)}>No</button>
+        </p>
+      ) : (
+        <p className="actions">
+          <button className={removed ? "strong" : "danger"} onClick={() => setSure(true)}>
+            Reset this machine…
+          </button>
+        </p>
+      )}
     </section>
   );
 }

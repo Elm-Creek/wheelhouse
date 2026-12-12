@@ -26,6 +26,7 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/discover", get(discover))
         .route("/v1/network", get(network))
         .route("/v1/settings", get(settings).post(settings_set))
+        .route("/v1/reset", post(reset))
         .route("/v1/sessions/start", post(session_start))
         .route("/v1/sessions/screen", get(session_screen))
         .route("/v1/sessions/stop", post(session_stop))
@@ -143,6 +144,15 @@ async fn discover(State(d): State<Arc<Daemon>>) -> Res<Value> {
     });
     let found: Vec<Value> = futures::future::join_all(probes).await.into_iter().flatten().collect();
     Ok(Json(json!({"network": d.network.name(), "daemons": found})))
+}
+
+async fn reset(State(d): State<Arc<Daemon>>, h: HeaderMap) -> Res<Value> {
+    d.reset_request(&caller(&h)).map_err(|e| bad(format!("{e:#}")))?;
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        std::process::exit(0);
+    });
+    Ok(Json(json!({"restarting": true})))
 }
 
 async fn settings(State(d): State<Arc<Daemon>>) -> Res<crate::control::Settings> {

@@ -64,11 +64,17 @@ fn sender(headers: &HeaderMap, method: &str, path: &str, body: &[u8]) -> Result<
 }
 
 /// A signed request from a current member of this daemon's fleet.
+const REMOVED: &str = "this machine was removed from the fleet";
+
 fn member(d: &Daemon, headers: &HeaderMap, path: &str, body: &[u8], fleet_id: &str) -> Result<String, ApiErr> {
     let from = sender(headers, "POST", path, body)?;
     let members = d.members().ok_or(ApiErr(StatusCode::CONFLICT, "this machine is not in a fleet".into()))?;
     if members.fleet_id != fleet_id {
         return Err(ApiErr(StatusCode::FORBIDDEN, "different fleet".into()));
+    }
+    if members.all.get(&from).is_some_and(|m| m.final_seq.is_some()) {
+        // Said plainly, so the machine can tell its person what happened.
+        return Err(ApiErr(StatusCode::GONE, REMOVED.into()));
     }
     if !members.is_active(&from) {
         return Err(ApiErr(StatusCode::FORBIDDEN, "not a member of this fleet".into()));
@@ -386,7 +392,12 @@ pub(crate) async fn sync_with(d: &Daemon, peer: &str) -> Result<()> {
                 d.good_addr.lock().unwrap().insert(peer.to_string(), addr);
                 return Ok(());
             }
-            Err(e) => last = Some(e),
+            Err(e) => {
+                if e.to_string().contains(REMOVED) {
+                    let _ = d.store.meta_set("removed", "1");
+                }
+                last = Some(e)
+            }
         }
     }
     d.good_addr.lock().unwrap().remove(peer);

@@ -140,6 +140,9 @@ pub struct FleetView {
     pub now_ms: u64,
     pub machines: Vec<MachineView>,
     pub sessions: Vec<SessionView>,
+    /// This machine was removed from the fleet: it must be reset before it can join one again.
+    #[serde(default)]
+    pub removed: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

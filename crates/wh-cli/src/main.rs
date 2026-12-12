@@ -75,6 +75,10 @@ enum Cmd {
     },
     /// Remove a machine from the fleet. Its later events are refused.
     Remove { machine: String },
+    /// Make this machine forget its fleet: its copy of the log is deleted and
+    /// it gets a new identity, so it can join a fleet again. For a machine
+    /// that was removed, or one moving to another fleet.
+    Reset,
     /// Find Wheelhouse daemons on the private network.
     Discover,
     /// Your computers on the private network: which are in the fleet, which
@@ -728,6 +732,12 @@ async fn run(cli: Cli) -> Result<()> {
                 return print_json(&r);
             }
             println!("Removed {} from the fleet.", r["removed"].as_str().unwrap_or(&machine));
+        }
+        Cmd::Reset => {
+            c.reset().await?;
+            println!("This machine has forgotten its fleet and is restarting with a new identity.");
+            println!("Join again with `wheelhouse join <code>`, or start a fleet with `wheelhouse init`.");
+            println!("If another machine still lists this one, remove it there.");
         }
         Cmd::Network => {
             let v = c.network().await?;

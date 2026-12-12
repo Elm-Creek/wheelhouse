@@ -36,6 +36,11 @@ async fn node_with(name: &str, tweak: impl FnOnce(&mut Config)) -> Node {
 async fn node_on(name: &str, network: Arc<dyn wh_adapters::network::Network>, tweak: impl FnOnce(&mut Config)) -> Node {
     // Short path: Unix socket paths are limited to about 100 bytes.
     let home = std::path::PathBuf::from(format!("/tmp/wh-{}-{}", name, hex::encode(wh_core::random_bytes::<4>())));
+    node_at(name, home, network, tweak).await
+}
+
+/// A daemon on a data directory that may already hold one's files.
+async fn node_at(name: &str, home: std::path::PathBuf, network: Arc<dyn wh_adapters::network::Network>, tweak: impl FnOnce(&mut Config)) -> Node {
     let mut cfg = Config::defaults(&home);
     cfg.name = Some(name.to_string());
     cfg.listen = Some("127.0.0.1:0".parse().unwrap());
@@ -1379,4 +1384,32 @@ async fn settings_are_written_to_the_config_file_without_losing_other_lines() {
     s.repos_dir = "/no/such/folder".into();
     assert!(a.d().settings_set(&Caller::human(), &s).is_err());
     stop(vec![a]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_machine_is_reset_and_joins_again_as_a_new_one() {
+    let (batman, alfred, robin) = fleet().await;
+    let old = robin.d().id.clone();
+    batman.d().remove_machine(&Caller::human(), "robin").unwrap();
+    until("robin to learn it was removed", Duration::from_secs(5), || robin.d().fleet_view().unwrap().removed).await;
+    let code = batman.d().pair_code().unwrap().code;
+    assert!(robin.d().join(&batman.addr(), &code).await.is_err(), "it cannot simply join again");
+    assert!(robin.d().reset_request(&agent_on(&robin, "block:x#1", "/tmp")).is_err(), "an agent cannot reset a machine");
+    robin.d().reset_request(&Caller::human()).unwrap();
+    let home = robin.home.clone();
+    robin.handle.shutdown().await;
+    let robin = node_at("robin", home, Arc::new(Fixed("127.0.0.1".parse().unwrap())), |_| {}).await;
+    assert_ne!(robin.d().id, old, "a new identity");
+    assert!(!robin.d().initialized());
+    assert!(!robin.d().fleet_view().unwrap().removed);
+    let code = batman.d().pair_code().unwrap().code;
+    robin.d().join(&batman.addr(), &code).await.unwrap();
+    until("three members again", Duration::from_secs(10), || [&batman, &alfred, &robin].iter().all(|n| n.d().members().is_some_and(|m| m.active().count() == 3))).await;
+    // Starting again without the request changes nothing.
+    let (home, id) = (robin.home.clone(), robin.d().id.clone());
+    robin.handle.shutdown().await;
+    let robin = node_at("robin", home, Arc::new(Fixed("127.0.0.1".parse().unwrap())), |_| {}).await;
+    assert_eq!(robin.d().id, id);
+    assert!(robin.d().initialized());
+    stop(vec![batman, alfred, robin]).await;
 }

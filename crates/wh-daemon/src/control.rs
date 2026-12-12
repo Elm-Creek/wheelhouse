@@ -208,3 +208,19 @@ impl Daemon {
         Ok(())
     }
 }
+
+pub(crate) const RESET_MARKER: &str = "reset-on-start";
+
+impl Daemon {
+    /// Have this machine forget its fleet the next time the daemon starts: its
+    /// copy of the log is deleted and it gets a new identity. The other
+    /// machines keep the log; nothing is taken from them.
+    pub fn reset_request(&self, caller: &Caller) -> Result<()> {
+        self.human(caller, &format!("make {} forget its fleet and its copy of the log", self.name), true)?;
+        if self.sessions_now.lock().unwrap().iter().any(|s| s.state == "working") {
+            bail!("an agent session is working on {}; stop it or let it finish first", self.name);
+        }
+        std::fs::write(self.cfg.home.join(RESET_MARKER), b"")?;
+        Ok(())
+    }
+}

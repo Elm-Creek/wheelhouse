@@ -187,6 +187,18 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     }
 
     let ks = keystore::open(&cfg.keystore, &cfg.home)?;
+    // A person asked this machine to forget its fleet: start with an empty log
+    // and a new identity, since the old one stays refused where it was removed.
+    let marker = cfg.home.join(control::RESET_MARKER);
+    if marker.exists() {
+        let db = wh_core::paths::database(&cfg.home);
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", db.display()));
+        }
+        ks.set("signing-key", &MachineKey::generate().to_hex()).context("making a new identity")?;
+        std::fs::remove_file(&marker)?;
+        tracing::info!("this machine was reset: its log is empty and it has a new identity");
+    }
     let db_key = keystore::get_or_create(ks.as_ref(), "db-key", || hex::encode(wh_core::random_bytes::<32>())).context("database key")?;
     let sign_key = keystore::get_or_create(ks.as_ref(), "signing-key", || MachineKey::generate().to_hex()).context("signing key")?;
     // Read every other secret now, while nothing is being served: the keychain

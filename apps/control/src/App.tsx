@@ -4,7 +4,7 @@ import { Avatar, shrink } from "./Avatar";
 import { get, message, post } from "../../shared/api";
 import { ago, bytes, pct } from "../../shared/format";
 import { Chat } from "./Chat";
-import { Join, Network } from "./Network";
+import { Join, Network, Reset } from "./Network";
 import { Memory } from "./Memory";
 import { Inbox, useInbox } from "./Inbox";
 import { SessionView, StartSession } from "./Sessions";
@@ -462,7 +462,9 @@ export function App() {
       {machines.length > 0 && tab === "timeline" && <Timeline fleet={fleet!} />}
       {machines.length > 0 && tab === "chat" && <Chat fleet={fleet!} room={chatRoom} />}
       {machines.length > 0 && tab === "needs" && !SOLO_TASKS && <Inbox fleet={fleet!} inbox={inbox} go={(t, room) => (room && setChatRoom(room), setTab(t))} />}
+      {fleet?.removed && <Reset name="This machine" removed />}
       {machines.length > 0 && tab === "settings" && <Settings fleet={fleet!} />}
+      {machines.length > 0 && tab === "settings" && !fleet?.removed && <Reset name={machines.find((m) => m.is_self)?.name ?? "this machine"} removed={false} />}
       {machines.length > 0 && tab === "memory" && <Memory fleet={fleet!} />}
       {machines.length > 0 && tab === "jobs" && <Jobs fleet={fleet!} />}
 
