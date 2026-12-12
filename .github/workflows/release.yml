@@ -123,9 +123,70 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
 
+  # The desktop app is only worth publishing signed and notarized: an
+  # unsigned app downloaded in a browser is blocked by macOS. So this job
+  # does nothing until the Developer ID secrets above are set.
+  app:
+    name: Build the desktop app (needs the Developer ID)
+    runs-on: macos-15
+    steps:
+      - name: Is a Developer ID configured?
+        id: have
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+        run: |
+          if [ -n "$MACOS_CERTIFICATE" ]; then echo "id=true" >> "$GITHUB_OUTPUT"; else echo "No Developer ID certificate is configured; the desktop app is not built."; fi
+      - uses: actions/checkout@v4
+        if: steps.have.outputs.id == 'true'
+        with:
+          ref: ${{ env.TAG }}
+      - name: Install Rust
+        if: steps.have.outputs.id == 'true'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: pnpm/action-setup@v4
+        if: steps.have.outputs.id == 'true'
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        if: steps.have.outputs.id == 'true'
+        with:
+          node-version: 22
+      - name: Build, sign and notarize
+        if: steps.have.outputs.id == 'true'
+        working-directory: apps
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # The certificate's own name is the signing identity.
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          subject=$(openssl pkcs12 -in "$RUNNER_TEMP/cert.p12" -nokeys -passin "pass:$APPLE_CERTIFICATE_PASSWORD" 2>/dev/null | openssl x509 -noout -subject -nameopt multiline 2>/dev/null || openssl pkcs12 -legacy -in "$RUNNER_TEMP/cert.p12" -nokeys -passin "pass:$APPLE_CERTIFICATE_PASSWORD" | openssl x509 -noout -subject -nameopt multiline)
+          rm -f "$RUNNER_TEMP/cert.p12"
+          export APPLE_SIGNING_IDENTITY=$(printf '%s\n' "$subject" | sed -n 's/^ *commonName *= *//p' | head -1)
+          test -n "$APPLE_SIGNING_IDENTITY"
+          pnpm install --frozen-lockfile
+          cd control && ../node_modules/.bin/tauri build --bundles app,dmg
+      - name: Package
+        if: steps.have.outputs.id == 'true'
+        run: |
+          mkdir -p dist
+          cp target/release/bundle/dmg/*.dmg dist/Wheelhouse-aarch64.dmg
+          (cd dist && shasum -a 256 Wheelhouse-aarch64.dmg > Wheelhouse-aarch64.dmg.sha256)
+      - uses: actions/upload-artifact@v4
+        if: steps.have.outputs.id == 'true'
+        with:
+          name: desktop-app
+          path: dist/*
+          if-no-files-found: error
+
   publish:
     name: Publish the release
-    needs: build
+    needs: [build, app]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
