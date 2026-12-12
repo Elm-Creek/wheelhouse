@@ -55,3 +55,62 @@ pub fn agent_type(name: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// The agent a whole command line runs. Many agents are scripts, so the
+/// program named first is an interpreter (`node /usr/lib/node_modules/@openai/codex/bin/codex.js`)
+/// and the agent is the script it was given. Erring towards "an agent" is the
+/// safe side: an agent is never taken for the person.
+pub fn agent_of_command<S: AsRef<str>>(args: &[S]) -> Option<&'static str> {
+    const INTERPRETERS: [&str; 10] = ["node", "nodejs", "bun", "deno", "sh", "bash", "zsh", "env", "npx", "bunx"];
+    const PACKAGES: [(&str, &str); 5] = [
+        ("/@anthropic-ai/claude-code/", "claude-code"),
+        ("/@openai/codex/", "codex"),
+        ("/@google/gemini-cli/", "gemini"),
+        ("/opencode-ai/", "opencode"),
+        ("/aider-chat/", "aider"),
+    ];
+    let first = args.first()?.as_ref();
+    if let Some(a) = agent_type(first) {
+        return Some(a);
+    }
+    let base = first.rsplit('/').next().unwrap_or(first).trim_start_matches('-').to_ascii_lowercase();
+    if !INTERPRETERS.contains(&base.as_str()) && !base.starts_with("python") {
+        return None;
+    }
+    // The script is among the first words that are not options.
+    for word in args[1..].iter().map(|a| a.as_ref()).filter(|a| !a.starts_with('-')).take(3) {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        let stem = [".js", ".mjs", ".cjs", ".ts", ".py"].iter().find_map(|e| name.strip_suffix(e)).unwrap_or(name);
+        if let Some(a) = agent_type(stem) {
+            return Some(a);
+        }
+        if let Some((_, a)) = PACKAGES.iter().find(|(dir, _)| word.contains(dir)) {
+            return Some(a);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod agent_command_tests {
+    use super::agent_of_command as of;
+
+    #[test]
+    fn agents_run_through_an_interpreter_are_recognised() {
+        assert_eq!(of(&["claude", "--resume"]), Some("claude-code"));
+        assert_eq!(of(&["node", "/usr/local/bin/codex", "--full-auto"]), Some("codex"));
+        assert_eq!(of(&["node", "--no-warnings", "/opt/lib/node_modules/@google/gemini-cli/dist/index.js"]), Some("gemini"));
+        assert_eq!(of(&["/usr/bin/env", "node", "/x/lib/node_modules/@anthropic-ai/claude-code/cli.js"]), Some("claude-code"));
+        assert_eq!(of(&["/opt/homebrew/bin/python3.12", "/Users/a/.local/bin/aider"]), Some("aider"));
+        assert_eq!(of(&["bun", "run", "/x/opencode.ts"]), Some("opencode"));
+    }
+
+    #[test]
+    fn other_programs_are_not_agents() {
+        assert_eq!(of(&["node", "server.js"]), None);
+        assert_eq!(of(&["-zsh"]), None);
+        assert_eq!(of(&["vim", "/src/codex"]), None);
+        assert_eq!(of(&["/bin/sh", "-c", "cargo test"]), None);
+        assert_eq!(of::<&str>(&[]), None);
+    }
+}

@@ -350,16 +350,13 @@ pub struct Tmux {
 struct Proc {
     pid: i64,
     ppid: i64,
-    argv0: String,
-    /// The second word of the command: the script, when the first is an interpreter.
-    argv1: String,
+    /// The command, word by word: the script follows when the first is an interpreter.
+    args: Vec<String>,
 }
 
 impl Proc {
     fn agent(&self) -> Option<&'static str> {
-        const INTERPRETERS: [&str; 6] = ["node", "bun", "deno", "sh", "bash", "zsh"];
-        let base = self.argv0.rsplit('/').next().unwrap_or("");
-        agent_type(&self.argv0).or_else(|| if INTERPRETERS.contains(&base) { agent_type(&self.argv1) } else { None })
+        wh_core::agent_of_command(&self.args)
     }
 }
 
@@ -387,7 +384,7 @@ fn parse_procs(out: &str) -> Vec<Proc> {
     out.lines()
         .filter_map(|l| {
             let mut f = l.split_whitespace();
-            Some(Proc { pid: f.next()?.parse().ok()?, ppid: f.next()?.parse().ok()?, argv0: f.next().unwrap_or("").to_string(), argv1: f.next().unwrap_or("").to_string() })
+            Some(Proc { pid: f.next()?.parse().ok()?, ppid: f.next()?.parse().ok()?, args: f.map(str::to_string).collect() })
         })
         .collect()
 }

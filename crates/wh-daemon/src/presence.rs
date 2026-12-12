@@ -62,6 +62,8 @@ pub struct Seen {
 pub(crate) struct Proc {
     pub parent: u32,
     pub argv0: String,
+    /// The whole command line, for an agent that is a script run by an interpreter.
+    pub cmd: Vec<String>,
     pub exe: String,
     pub start: u64,
 }
@@ -90,6 +92,7 @@ fn lookup(pid: u32) -> Option<Proc> {
             .first()
             .map(|a| a.to_string_lossy().to_string())
             .unwrap_or_default(),
+        cmd: pr.cmd().iter().map(|a| a.to_string_lossy().to_string()).collect(),
         exe,
         start: pr.start_time(),
     })
@@ -108,7 +111,7 @@ pub(crate) fn see_with(pid: u32, lookup: impl Fn(u32) -> Option<Proc>) -> Seen {
                 name: p.exe.clone(),
             });
         }
-        if let Some(agent) = wh_core::agent_type(&p.argv0).or_else(|| wh_core::agent_type(&p.exe)) {
+        if let Some(agent) = wh_core::agent_type(&p.argv0).or_else(|| wh_core::agent_type(&p.exe)).or_else(|| wh_core::agent_of_command(&p.cmd)) {
             seen.agent = Some((agent.to_string(), at));
             break;
         }
@@ -497,11 +500,18 @@ mod tests {
             22 => (21, "python3", "python3"),
             // something an agent started and cut loose
             30 => (1, "python3", "python3"),
+            // an agent that is a script, and the CLI it runs
+            40 => (11, "node /opt/lib/node_modules/@google/gemini-cli/dist/index.js", "node"),
+            41 => (40, "wheelhouse", "wheelhouse"),
+            // a script that is not an agent
+            50 => (11, "node server.js", "node"),
+            51 => (50, "wheelhouse", "wheelhouse"),
             _ => return None,
         };
         Some(Proc {
             parent,
-            argv0: argv0.into(),
+            cmd: argv0.split_whitespace().map(str::to_string).collect(),
+            argv0: argv0.split_whitespace().next().unwrap_or("").into(),
             exe: exe.into(),
             start: 7,
         })
@@ -523,6 +533,9 @@ mod tests {
                 name: "wheelhouse".into()
             })
         );
+        // An agent that is a script run by node is still an agent; another script is not.
+        assert_eq!(see_with(41, table).agent, Some(("gemini".to_string(), 40)));
+        assert!(see_with(51, table).agent.is_none());
         // A detached program has no agent above it, and is not the app either: it is asked.
         let s = see_with(30, table);
         assert!(s.agent.is_none() && !s.peer.unwrap().is_app());
