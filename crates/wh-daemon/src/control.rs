@@ -282,3 +282,129 @@ impl Daemon {
         Ok(out)
     }
 }
+
+/// A copy of the log in a file: one line that says what it is, then one entry a line.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BackupInfo {
+    pub path: String,
+    pub fleet_id: String,
+    pub fleet_name: String,
+    pub machine: String,
+    pub made_ms: u64,
+    pub events: u64,
+    #[serde(default)]
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Restored {
+    pub read: u64,
+    pub added: u64,
+    pub rejected: Vec<String>,
+}
+
+const BACKUP_MARK: &str = "wheelhouse-log-backup-1";
+
+impl Daemon {
+    pub fn backup_dir(&self) -> std::path::PathBuf {
+        self.cfg.home.join("backups")
+    }
+
+    /// Write every entry of the log to a file in `dir` (this machine's backup
+    /// folder when empty). The file is not encrypted: the log holds no secret
+    /// values, but it does hold task, chat and memory text.
+    pub fn backup(&self, caller: &Caller, dir: &str) -> Result<BackupInfo> {
+        use std::io::Write;
+        self.human(caller, "write an unencrypted copy of the fleet's log to a file", true)?;
+        let members = self.members().ok_or_else(|| anyhow!("this machine is not in a fleet yet"))?;
+        let dir = if dir.trim().is_empty() { self.backup_dir() } else { std::path::PathBuf::from(dir.trim()) };
+        std::fs::create_dir_all(&dir).with_context(|| format!("making {}", dir.display()))?;
+        let name: String = members.fleet_name.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+        let path = dir.join(format!("wheelhouse-{name}-{}.whlog", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+        let mut info = BackupInfo { path: path.display().to_string(), fleet_id: members.fleet_id.clone(), fleet_name: members.fleet_name.clone(), machine: self.name.clone(), made_ms: wh_core::now_ms(), events: self.store.count()?, bytes: 0 };
+        let tmp = path.with_extension("whlog.part");
+        {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut f = std::io::BufWriter::new(opts.open(&tmp).with_context(|| format!("writing in {}", dir.display()))?);
+            let mut written = 0u64;
+            let mut body = Vec::new();
+            // Each machine's entries in order, so a restore can check every chain as it reads.
+            for (origin, last) in self.store.vector()? {
+                let mut at = 0;
+                while at < last {
+                    let batch = self.store.events_after(&origin, at, 500)?;
+                    let Some(end) = batch.last().map(|e| e.seq) else { break };
+                    for ev in &batch {
+                        serde_json::to_writer(&mut body, ev)?;
+                        body.push(b'\n');
+                        written += 1;
+                    }
+                    at = end;
+                }
+            }
+            info.events = written;
+            writeln!(f, "{}", serde_json::json!({"format": BACKUP_MARK, "info": info}))?;
+            f.write_all(&body)?;
+            f.flush()?;
+        }
+        std::fs::rename(&tmp, &path)?;
+        info.bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        Ok(info)
+    }
+
+    /// The backups in this machine's backup folder, newest first.
+    pub fn backups(&self) -> Vec<BackupInfo> {
+        let mut out: Vec<BackupInfo> = std::fs::read_dir(self.backup_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "whlog"))
+            .filter_map(|e| {
+                use std::io::BufRead;
+                let mut first = String::new();
+                std::io::BufReader::new(std::fs::File::open(e.path()).ok()?).read_line(&mut first).ok()?;
+                let v: serde_json::Value = serde_json::from_str(&first).ok()?;
+                let mut info: BackupInfo = serde_json::from_value(v["info"].clone()).ok()?;
+                info.path = e.path().display().to_string();
+                info.bytes = e.metadata().map(|m| m.len()).unwrap_or(0);
+                Some(info)
+            })
+            .collect();
+        out.sort_by(|a, b| b.made_ms.cmp(&a.made_ms));
+        out
+    }
+
+    /// Add back the entries of a backup that this machine does not hold. Each
+    /// is checked exactly as one arriving from another machine is: signed by a
+    /// member, and the next link in that machine's chain. Nothing is replaced.
+    pub fn restore(&self, caller: &Caller, path: &str) -> Result<Restored> {
+        self.human(caller, "add entries from a backup file to the log", true)?;
+        let members = self.members().ok_or_else(|| anyhow!("join or start the fleet first; a backup is restored into a machine that is in it"))?;
+        let text = std::fs::read_to_string(path.trim()).with_context(|| format!("reading {}", path.trim()))?;
+        let mut lines = text.lines();
+        let head: serde_json::Value = serde_json::from_str(lines.next().unwrap_or_default()).map_err(|_| anyhow!("this is not a Wheelhouse backup file"))?;
+        if head["format"] != BACKUP_MARK {
+            bail!("this is not a Wheelhouse backup file");
+        }
+        if head["info"]["fleet_id"].as_str() != Some(members.fleet_id.as_str()) {
+            bail!("this backup is of another fleet ({}), not {}", head["info"]["fleet_name"].as_str().unwrap_or("unnamed"), members.fleet_name);
+        }
+        let mut events = Vec::new();
+        for (n, line) in lines.enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+            events.push(serde_json::from_str::<wh_core::Event>(line).map_err(|e| anyhow!("line {} of the backup cannot be read: {e}", n + 2))?);
+        }
+        let read = events.len() as u64;
+        let (_, report) = wh_sync::apply(&self.store, &self.clock, members, events, vec![])?;
+        if report.membership_changed {
+            self.reload_members()?;
+        }
+        self.wake.notify_one();
+        Ok(Restored { read, added: report.added, rejected: report.rejected })
+    }
+}

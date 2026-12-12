@@ -15,6 +15,103 @@ type Machine = {
   file: string;
 };
 type Asked = { machine: string; name: string; at: string; at_name: string };
+type Backup = { path: string; fleet_name: string; machine: string; made_ms: number; events: number; bytes: number };
+
+/** Copies of the log on this machine, and a way to make one or read one back. */
+function Backups({ machine, act }: { machine: string; act: (what: string, p: Promise<unknown>, ok: string) => Promise<void> }) {
+  const [list, setList] = useState<{ folder: string; backups: Backup[] } | null>(null);
+  const [dir, setDir] = useState("");
+  const [file, setFile] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => {
+    get<{ folder: string; backups: Backup[] }>("/v1/backups").then(setList).catch(() => {});
+  }, []);
+  useEffect(load, [load]);
+  const run = (what: string, p: Promise<string>) => {
+    setBusy(true);
+    let said = "";
+    return act(what, p.then((t) => void (said = t)), "").then(() => (setBusy(false), load(), said));
+  };
+  const [done, setDone] = useState("");
+  return (
+    <section className="card settings" aria-labelledby="set-backup">
+      <h2 id="set-backup">Backups of the log</h2>
+      <p className="muted">
+        Every machine in the fleet already holds the whole log, so losing one machine loses nothing. A backup file protects against losing all of them, and lets you keep or read the record elsewhere. The file is not encrypted: it holds task, chat and memory text, and no secret values.
+      </p>
+      {done && (
+        <p className="notice" role="status">
+          <span aria-hidden="true">✓</span> {done}
+        </p>
+      )}
+      <div className="filters">
+        <label className="grow">
+          Folder on {machine} to write in
+          <input value={dir} onChange={(e) => setDir(e.target.value)} placeholder={list?.folder ?? ""} />
+        </label>
+        <button
+          disabled={busy}
+          onClick={() =>
+            run("make the backup", post<Backup>("/v1/backups", { path: dir.trim() }).then((b) => "Wrote " + b.events.toLocaleString() + " entries to " + b.path)).then(setDone)
+          }
+        >
+          {busy ? "Working…" : "Back up now"}
+        </button>
+      </div>
+      {list && list.backups.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Made</th>
+                <th className="num">Entries</th>
+                <th className="num">Size</th>
+                <th>File</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.backups.map((b) => (
+                <tr key={b.path}>
+                  <td>{new Date(b.made_ms).toLocaleString()}</td>
+                  <td className="num">{b.events.toLocaleString()}</td>
+                  <td className="num">{(b.bytes / 1e6).toFixed(1)} MB</td>
+                  <td>
+                    <code>{b.path}</code>
+                  </td>
+                  <td>
+                    <button onClick={() => setFile(b.path)}>Restore from this</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <form
+        className="filters"
+        onSubmit={(e) => {
+          e.preventDefault();
+          run(
+            "restore",
+            post<{ read: number; added: number; rejected: string[] }>("/v1/backups/restore", { path: file.trim() }).then(
+              (r) => "Read " + r.read.toLocaleString() + " entries; " + r.added.toLocaleString() + " were missing here and have been added." + (r.rejected.length ? " Refused: " + r.rejected.join("; ") : ""),
+            ),
+          ).then(setDone);
+        }}
+      >
+        <label className="grow">
+          Backup file on {machine} to restore from
+          <input value={file} onChange={(e) => setFile(e.target.value)} placeholder="/path/to/wheelhouse-….whlog" />
+        </label>
+        <button type="submit" disabled={busy || !file.trim()}>
+          Restore missing entries
+        </button>
+      </form>
+      <p className="muted small">Restoring only adds entries this machine lacks, and checks each one as if it came from another machine. It never replaces or removes anything. From a terminal: wheelhouse backup, wheelhouse restore FILE.</p>
+    </section>
+  );
+}
 
 export function Settings({ fleet }: { fleet: Fleet }) {
   const [s, setS] = useState<Machine | null>(null);
@@ -34,7 +131,7 @@ export function Settings({ fleet }: { fleet: Fleet }) {
   const act = (what: string, p: Promise<unknown>, ok: string) => {
     setFail("");
     setDone("");
-    return p.then(() => setDone(ok)).catch((e) => setFail(`Can't ${what}: ${message(e)}`));
+    return p.then(() => setDone(ok)).catch((e) => setFail(`Can't ${what}: ${message(e)}`)) as Promise<void>;
   };
   if (!s) return <p className="empty">{fail ? `Can't load the settings: ${fail}` : "Loading…"}</p>;
   const set = (patch: Partial<Machine>) => setS({ ...s, ...patch });
@@ -155,6 +252,8 @@ export function Settings({ fleet }: { fleet: Fleet }) {
           </div>
         </form>
       )}
+
+      <Backups machine={s.machine} act={act} />
 
       <section className="card settings" aria-labelledby="set-tags">
         <h2 id="set-tags">Role tags for {s.machine}</h2>

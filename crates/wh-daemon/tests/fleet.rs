@@ -1527,3 +1527,47 @@ async fn one_search_finds_tasks_chat_memory_jobs_and_the_timeline() {
     assert!(a.d().search("  ", 0).unwrap().is_empty() && a.d().search("zebra", 0).unwrap().is_empty());
     stop(vec![a]).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_backup_holds_the_whole_log_and_restores_only_what_checks_out() {
+    let (batman, alfred, robin) = fleet().await;
+    let h = Caller::human();
+    let t = batman.d().task_create(&h, new_task("Keep me")).await.unwrap();
+    until("the task everywhere", Duration::from_secs(5), || robin.d().task(&t.id).is_ok()).await;
+    assert!(batman.d().backup(&agent_on(&batman, "block:x#1", "/tmp"), "").is_err(), "an agent cannot copy the log out");
+    let info = batman.d().backup(&h, "").unwrap();
+    assert_eq!(info.events, batman.d().store.count().unwrap());
+    assert_eq!(batman.d().backups()[0].path, info.path);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&info.path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    // On a machine that holds everything already, nothing is added.
+    let again = alfred.d().restore(&h, &info.path).unwrap();
+    assert_eq!((again.read, again.added, again.rejected.len()), (info.events, 0, 0));
+
+    // A machine that joins late and is cut off gets the task from the file alone.
+    let late = node("late").await;
+    let code = batman.d().pair_code().unwrap().code;
+    late.d().join(&batman.addr(), &code).await.unwrap();
+    let before = late.d().store.count().unwrap();
+    let fresh = batman.d().task_create(&h, new_task("Made after the join")).await.unwrap();
+    let newer = batman.d().backup(&h, "").unwrap();
+    let got = late.d().restore(&h, &newer.path).unwrap();
+    assert!(got.rejected.is_empty() && late.d().store.count().unwrap() >= before && late.d().task(&fresh.id).is_ok());
+
+    // A changed entry is refused, and so is a file from another fleet.
+    let text = std::fs::read_to_string(&newer.path).unwrap();
+    let bad = batman.home.join("tampered.whlog");
+    std::fs::write(&bad, text.replace("Made after the join", "Made by someone else")).unwrap();
+    let other = node("other").await;
+    other.d().init_fleet("elsewhere").unwrap();
+    assert!(other.d().restore(&h, &newer.path).unwrap_err().to_string().contains("another fleet"));
+    let solo = node("solo").await;
+    assert!(solo.d().restore(&h, &newer.path).is_err());
+    assert!(late.d().restore(&h, bad.to_str().unwrap()).unwrap().added == 0);
+    assert!(late.d().restore(&h, "/no/such/file").is_err());
+    stop(vec![batman, alfred, robin, late, other, solo]).await;
+}

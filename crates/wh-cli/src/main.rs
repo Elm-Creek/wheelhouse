@@ -79,6 +79,14 @@ enum Cmd {
     /// it gets a new identity, so it can join a fleet again. For a machine
     /// that was removed, or one moving to another fleet.
     Reset,
+    /// Write a copy of the fleet's log to a file. The copy is not encrypted.
+    Backup {
+        /// The folder to write in. Default: the backups folder in this machine's data directory.
+        dir: Option<String>,
+    },
+    /// Add back the entries of a backup file that this machine is missing.
+    /// Each entry is checked as if it arrived from another machine.
+    Restore { file: String },
     /// Find Wheelhouse daemons on the private network.
     Discover,
     /// Your computers on the private network: which are in the fleet, which
@@ -744,6 +752,26 @@ async fn run(cli: Cli) -> Result<()> {
                 return print_json(&r);
             }
             println!("Removed {} from the fleet.", r["removed"].as_str().unwrap_or(&machine));
+        }
+        Cmd::Backup { dir } => {
+            let dir = dir.map(|d| std::path::absolute(&d).map(|p| p.display().to_string()).unwrap_or(d)).unwrap_or_default();
+            let v: serde_json::Value = c.post("/v1/backups", &json!({"path": dir})).await?;
+            if json {
+                return print_json(&v);
+            }
+            println!("Wrote {} entries of {} to {}", v["events"], v["fleet_name"].as_str().unwrap_or(""), v["path"].as_str().unwrap_or(""));
+            println!("The file is not encrypted. It holds task, chat and memory text, and no secret values.");
+        }
+        Cmd::Restore { file } => {
+            let file = std::path::absolute(&file).map(|p| p.display().to_string()).unwrap_or(file);
+            let v: serde_json::Value = c.post("/v1/backups/restore", &json!({"path": file})).await?;
+            if json {
+                return print_json(&v);
+            }
+            println!("Read {} entries; {} were missing here and have been added.", v["read"], v["added"]);
+            for r in v["rejected"].as_array().into_iter().flatten() {
+                println!("  refused: {}", r.as_str().unwrap_or(""));
+            }
         }
         Cmd::Reset => {
             c.reset().await?;

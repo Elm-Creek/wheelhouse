@@ -28,6 +28,8 @@ pub(crate) fn router(d: Arc<Daemon>) -> Router {
         .route("/v1/settings", get(settings).post(settings_set))
         .route("/v1/reset", post(reset))
         .route("/v1/search", get(search))
+        .route("/v1/backups", get(backups).post(backup))
+        .route("/v1/backups/restore", post(restore))
         .route("/v1/sessions/start", post(session_start))
         .route("/v1/sessions/screen", get(session_screen))
         .route("/v1/sessions/stop", post(session_stop))
@@ -150,6 +152,26 @@ async fn discover(State(d): State<Arc<Daemon>>) -> Res<Value> {
 
 async fn budget_set(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<wh_core::api::Budget>) -> Res<wh_core::api::Budget> {
     user(d.budget_set(&caller(&h), &b).map(|_| d.budget()))
+}
+
+#[derive(Deserialize)]
+struct PathBody {
+    #[serde(default)]
+    path: String,
+}
+
+async fn backups(State(d): State<Arc<Daemon>>) -> Res<Value> {
+    Ok(Json(json!({"folder": d.backup_dir().display().to_string(), "backups": d.backups()})))
+}
+
+async fn backup(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<PathBody>) -> Res<crate::control::BackupInfo> {
+    let c = caller(&h);
+    user(tokio::task::spawn_blocking(move || d.backup(&c, &b.path)).await.map_err(|e| bad(e.to_string()))?)
+}
+
+async fn restore(State(d): State<Arc<Daemon>>, h: HeaderMap, Json(b): Json<PathBody>) -> Res<crate::control::Restored> {
+    let c = caller(&h);
+    user(tokio::task::spawn_blocking(move || d.restore(&c, &b.path)).await.map_err(|e| bad(e.to_string()))?)
 }
 
 #[derive(Deserialize)]
