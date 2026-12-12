@@ -18,4 +18,4 @@ tauri = { version = "2.13.0", features = ["tray-icon"] }
 tokio = { version = "1.54.1", features = ["time"] }
 wh-client = { path = "../../../crates/wh-client" }
 wh-core = { path = "../../../crates/wh-core" }
-wh-desktop = { version = "0.1.0", path = "../../../crates/wh-desktop" }
+wh-desktop = { version = "0.1.1", path = "../../../crates/wh-desktop" }

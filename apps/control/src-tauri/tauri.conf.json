@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Wheelhouse",
-  "version": "0.1.0",
-  "identifier": "dev.wheelhouse.control",
+  "version": "0.1.1",
+  "identifier": "ai.getwheelhouse.control",
   "build": {
     "beforeDevCommand": "../node_modules/.bin/vite",
     "devUrl": "http://127.0.0.1:1420",

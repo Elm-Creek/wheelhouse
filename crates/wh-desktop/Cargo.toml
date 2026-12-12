@@ -6,4 +6,4 @@ license.workspace = true
 
 [dependencies]
 serde_json = "1.0.157"
-wh-client = { version = "0.1.0", path = "../wh-client" }
+wh-client = { version = "0.1.1", path = "../wh-client" }

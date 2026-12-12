@@ -6,7 +6,10 @@ use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const LABEL: &str = "dev.wheelhouse.wheelhoused";
+const LABEL: &str = "ai.getwheelhouse.wheelhoused";
+/// The name the service had up to 0.1.0. An install or uninstall clears it away.
+#[allow(dead_code)]
+const OLD_LABEL: &str = "dev.wheelhouse.wheelhoused";
 
 fn daemon_binary() -> Result<PathBuf> {
     let me = std::env::current_exe()?.canonicalize()?;
@@ -69,8 +72,21 @@ fn xml(s: &str) -> String {
 mod imp {
     use super::*;
 
+    fn plist_of(label: &str) -> PathBuf {
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/LaunchAgents").join(format!("{label}.plist"))
+    }
+
     fn plist_path() -> PathBuf {
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/LaunchAgents").join(format!("{LABEL}.plist"))
+        plist_of(LABEL)
+    }
+
+    /// Stop and forget the service under its earlier name, so two daemons never run side by side.
+    fn clear_old(domain: &str) {
+        let old = plist_of(OLD_LABEL);
+        if old.exists() {
+            let _ = sh(Command::new("/bin/launchctl").args(["bootout", &format!("{domain}/{OLD_LABEL}")]));
+            let _ = std::fs::remove_file(old);
+        }
     }
 
     fn domain() -> Result<String> {
@@ -111,6 +127,7 @@ mod imp {
         let p = plist_path();
         std::fs::create_dir_all(p.parent().unwrap())?;
         let domain = domain()?;
+        clear_old(&domain);
         // Replace a running copy so an upgrade takes effect.
         let _ = sh(Command::new("/bin/launchctl").args(["bootout", &format!("{domain}/{LABEL}")]));
         if let Err(e) = std::fs::write(&p, plist) {
@@ -137,7 +154,9 @@ mod imp {
     }
 
     pub fn uninstall() -> Result<()> {
-        let _ = sh(Command::new("/bin/launchctl").args(["bootout", &format!("{}/{LABEL}", domain()?)]));
+        let domain = domain()?;
+        clear_old(&domain);
+        let _ = sh(Command::new("/bin/launchctl").args(["bootout", &format!("{domain}/{LABEL}")]));
         let _ = std::fs::remove_file(plist_path());
         println!("wheelhoused is stopped and will no longer start at login. Its data was kept.");
         Ok(())

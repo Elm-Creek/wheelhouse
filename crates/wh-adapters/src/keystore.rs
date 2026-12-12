@@ -68,6 +68,8 @@ pub struct Keychain {
     account_prefix: String,
 }
 
+/// The name the keys are filed under. It is the daemon's first name and stays
+/// as it is: renaming it would leave every machine unable to find its own keys.
 #[cfg(target_os = "macos")]
 const SERVICE: &str = "dev.wheelhouse.wheelhoused";
 

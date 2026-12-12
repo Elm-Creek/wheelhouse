@@ -5820,7 +5820,7 @@ dependencies = [
 
 [[package]]
 name = "wh-adapters"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5838,7 +5838,7 @@ dependencies = [
 
 [[package]]
 name = "wh-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5853,7 +5853,7 @@ dependencies = [
 
 [[package]]
 name = "wh-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -5868,7 +5868,7 @@ dependencies = [
 
 [[package]]
 name = "wh-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.3.4",
@@ -5881,7 +5881,7 @@ dependencies = [
 
 [[package]]
 name = "wh-daemon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5915,7 +5915,7 @@ dependencies = [
 
 [[package]]
 name = "wh-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "wh-client",
@@ -5923,7 +5923,7 @@ dependencies = [
 
 [[package]]
 name = "wh-eventlog"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "rusqlite",
@@ -5936,7 +5936,7 @@ dependencies = [
 
 [[package]]
 name = "wh-sync"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "hmac",
@@ -5950,7 +5950,7 @@ dependencies = [
 
 [[package]]
 name = "wh-tasks"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5959,7 +5959,7 @@ dependencies = [
 
 [[package]]
 name = "wheelhouse-control"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "tauri",

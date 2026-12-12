@@ -103,9 +103,9 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           identity=$(security find-identity -v -p codesigning "$keychain" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)"/\1/')
           test -n "$identity"
-          codesign --force --timestamp --options runtime --identifier dev.wheelhouse.wheelhoused --sign "$identity" "$out/wheelhoused"
-          codesign --force --timestamp --options runtime --identifier dev.wheelhouse.cli --sign "$identity" "$out/wheelhouse"
-          codesign --force --timestamp --options runtime --identifier dev.wheelhouse.cli --sign "$identity" "$out/wh"
+          codesign --force --timestamp --options runtime --identifier ai.getwheelhouse.wheelhoused --sign "$identity" "$out/wheelhoused"
+          codesign --force --timestamp --options runtime --identifier ai.getwheelhouse.cli --sign "$identity" "$out/wheelhouse"
+          codesign --force --timestamp --options runtime --identifier ai.getwheelhouse.cli --sign "$identity" "$out/wh"
           (cd "$out" && zip -q "$RUNNER_TEMP/notarize.zip" wheelhoused wheelhouse wh)
           if [ -n "$APPLE_API_KEY" ]; then
             echo "$APPLE_API_KEY" | base64 --decode > "$RUNNER_TEMP/key.p8"

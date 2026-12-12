@@ -304,7 +304,7 @@ async fn sign(program: &std::path::Path) -> Result<()> {
     let mut child = tokio::process::Command::new("/bin/sh")
         .args(["-s", "--"])
         .arg(program)
-        .arg("dev.wheelhouse.wheelhoused")
+        .arg("ai.getwheelhouse.wheelhoused")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
