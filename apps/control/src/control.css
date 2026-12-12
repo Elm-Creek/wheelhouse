@@ -911,3 +911,37 @@ ul.plain {
   display: grid;
   gap: 4px;
 }
+
+/* The setup checklist: one row per thing checked. */
+.setup-checks ul {
+  display: grid;
+  gap: 14px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.setup-checks li {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.setup-checks li p {
+  margin: 2px 0 0;
+}
+.setup-pill {
+  justify-content: center;
+  white-space: nowrap;
+}
+.setup-pill-ok {
+  background: var(--wh-ok-bg);
+  color: var(--wh-ok-text);
+}
+.setup-pill-todo {
+  background: var(--wh-wait-bg);
+  color: var(--wh-wait-text);
+}
+.setup-pill-problem {
+  border: 1px solid var(--wh-danger-line);
+  color: var(--wh-danger-text);
+}

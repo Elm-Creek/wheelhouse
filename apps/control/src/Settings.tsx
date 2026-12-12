@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { SetupChecks } from "./Setup";
 import { get, message, post } from "../../shared/api";
 import type { Fleet } from "../../shared/types";
 
@@ -236,6 +237,7 @@ export function Settings({ fleet }: { fleet: Fleet }) {
         </p>
       )}
 
+      <SetupChecks />
       <section className="card settings" aria-labelledby="set-confirm">
         <h2 id="set-confirm">Where you confirm it is you</h2>
         <p className="muted">Deleting a task, approving a note, copying a key and other actions only you may take ask for your fingerprint or password. A machine you never sit at can ask on this one instead.</p>

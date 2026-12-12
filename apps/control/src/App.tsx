@@ -5,6 +5,7 @@ import { get, message, post } from "../../shared/api";
 import { ago, bytes, pct } from "../../shared/format";
 import { Chat } from "./Chat";
 import { Join, Network, Reset } from "./Network";
+import { SetupChecks } from "./Setup";
 import { Memory } from "./Memory";
 import { Inbox, useInbox } from "./Inbox";
 import { SessionView, StartSession } from "./Sessions";
@@ -469,7 +470,12 @@ export function App() {
         </p>
       )}
 
-      {fleet && machines.length === 0 && !error && <Join />}
+      {fleet && machines.length === 0 && !error && (
+        <>
+          <Join />
+          <SetupChecks heading="Before you start" />
+        </>
+      )}
 
       {machines.length > 0 && tab === "search" && (
         <Search
