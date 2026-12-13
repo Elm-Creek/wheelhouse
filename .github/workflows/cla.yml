@@ -1,0 +1,39 @@
+name: Contributor agreement
+
+# Asks each new contributor to accept CLA.md by commenting on their pull
+# request, once. Signatures are kept in this repository, on the
+# cla-signatures branch.
+#
+# This runs on pull_request_target so it can write its status and comment on
+# pull requests from forks. It never checks out or runs the pull request's
+# code.
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, closed, synchronize]
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+  statuses: write
+
+jobs:
+  cla:
+    name: Contributor agreement
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check or record the agreement
+        if: (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA') || github.event_name == 'pull_request_target'
+        # v2.6.1, pinned to its commit.
+        uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-signatures: signatures/version1/cla.json
+          path-to-document: https://github.com/Elm-Creek/wheelhouse/blob/main/CLA.md
+          branch: cla-signatures
+          allowlist: wavrin,dependabot[bot],github-actions[bot]
+          lock-pullrequest-aftermerge: false
