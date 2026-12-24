@@ -1,6 +1,6 @@
 [package]
 name = "wh-cli"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 license.workspace = true
 
@@ -12,8 +12,8 @@ ratatui = "0.30.2"
 serde = "1.0.230"
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["full"] }
-wh-client = { version = "0.1.2", path = "../wh-client" }
-wh-core = { version = "0.1.2", path = "../wh-core" }
+wh-client = { version = "0.1.3", path = "../wh-client" }
+wh-core = { version = "0.1.3", path = "../wh-core" }
 
 [[bin]]
 name = "wheelhouse"
