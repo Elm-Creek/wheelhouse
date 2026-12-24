@@ -311,6 +311,11 @@ async fn send_to_moves_uncommitted_work_and_the_task() {
     batman.d().task_claim(&agent, &task.id).await.unwrap();
     until("the others to know batman's session", Duration::from_secs(5), || [&robin, &alfred].iter().all(|n| n.d().fleet_view().unwrap().sessions.iter().any(|s| s.session.id == "block:src#7" && s.task_id == task.id))).await;
 
+    // Batman decides whether robin can take the session, and robin joined through
+    // alfred: on a slow machine batman may not have heard from it yet.
+    let robin_id = robin.d().id.clone();
+    until("batman to hear from robin", Duration::from_secs(10), || batman.d().fleet_view().unwrap().machines.iter().any(|m| m.id == robin_id && m.status == "online")).await;
+
     // The human presses "Send to robin" on alfred, which has neither the session nor the target.
     let id = alfred.d().send(wh_daemon::SendRequest { task: Some(task.id.clone()), to: "robin".into(), ..Default::default() }).await.unwrap();
     // The agent is asked for a note, and writes one.
