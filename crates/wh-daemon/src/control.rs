@@ -124,6 +124,10 @@ impl Daemon {
     }
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// The settings of this machine a person changes, as its config file holds them.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Settings {
@@ -135,6 +139,9 @@ pub struct Settings {
     /// "", "ntfy", "pushover" or "webhook".
     pub notify_kind: String,
     pub notify_url: String,
+    /// An app from before this setting does not send it; that must not turn it off.
+    #[serde(default = "yes")]
+    pub update_check: bool,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -153,6 +160,7 @@ impl Daemon {
             desktop_notify: self.cfg.desktop_notify,
             notify_kind: self.cfg.notify_kind.clone(),
             notify_url: self.cfg.notify_url.clone(),
+            update_check: self.cfg.update_check,
             tags: self.tags(),
             machine: self.name.clone(),
             file: wh_core::paths::config(&self.cfg.home).display().to_string(),
@@ -185,6 +193,7 @@ impl Daemon {
         t.insert("idle_cpu".into(), (s.idle_cpu as f64).into());
         t.insert("alert_waiting_minutes".into(), (s.alert_waiting_minutes as i64).into());
         t.insert("desktop_notify".into(), s.desktop_notify.into());
+        t.insert("update_check".into(), s.update_check.into());
         if s.notify_kind.is_empty() {
             t.remove("notify");
         } else {

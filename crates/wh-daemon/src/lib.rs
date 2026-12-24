@@ -15,6 +15,7 @@ pub mod network;
 pub mod presence;
 pub mod setup;
 pub mod preview;
+mod release;
 pub mod config;
 mod failover;
 mod handoff;
@@ -126,6 +127,8 @@ pub struct Daemon {
     pub(crate) drift: Mutex<drift::State>,
     pub(crate) keys: Mutex<keys::State>,
     pub(crate) preview: Mutex<preview::State>,
+    /// The latest release GitHub has named, once it has been asked.
+    pub(crate) latest_release: Mutex<Option<String>>,
     pub(crate) exposer: Arc<dyn preview::Exposer>,
     pub(crate) presence: Arc<dyn presence::Presence>,
     pub(crate) presence_ask: Mutex<()>,
@@ -332,6 +335,7 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
         drift: Mutex::new(Default::default()),
         keys: Mutex::new(Default::default()),
         preview: Mutex::new(Default::default()),
+        latest_release: Mutex::new(None),
         exposer: over.exposer.clone().unwrap_or_else(|| Arc::new(preview::TailscaleExposer)),
         presence: over.presence.clone().unwrap_or_else(presence::system),
         presence_ask: Mutex::new(()),
@@ -373,6 +377,7 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     tasks.push(tokio::spawn(loops::leases(daemon.clone())));
     tasks.push(tokio::spawn(loops::providers(daemon.clone())));
     tasks.push(tokio::spawn(chat::deliver(daemon.clone())));
+    tasks.push(tokio::spawn(release::watch(daemon.clone())));
     tasks.push(tokio::spawn(jobs::runner(daemon.clone())));
     tasks.push(tokio::spawn(usage::scan(daemon.clone())));
     tasks.push(tokio::spawn(alerts::watch(daemon.clone())));

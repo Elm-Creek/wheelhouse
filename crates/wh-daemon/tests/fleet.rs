@@ -66,10 +66,12 @@ async fn node_at(name: &str, home: std::path::PathBuf, network: Arc<dyn wh_adapt
         drift: Duration::from_millis(600),
         keys: Duration::from_millis(800),
         ports: Duration::from_millis(500),
+        release_check: Duration::from_millis(400),
     };
     cfg.claude_dir = home.join("claude");
     cfg.codex_dir = home.join("codex");
     cfg.codex_poll = false;
+    cfg.update_check = false;
     cfg.user_home = home.join("user");
     cfg.tool_versions = false;
     cfg.port_scan = false;
@@ -1626,4 +1628,71 @@ async fn one_machine_sends_its_build_to_the_others() {
     for d in dirs {
         let _ = std::fs::remove_dir_all(d);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_newer_release_raises_one_alert_until_no_machine_is_behind() {
+    // A stand-in for GitHub: "latest" sends the caller on to the page of a release.
+    let tag = Arc::new(std::sync::Mutex::new("v99.0.0".to_string()));
+    let now = tag.clone();
+    let app = axum::Router::new()
+        .route("/latest", axum::routing::get(move || {
+            let to = format!("/releases/tag/{}", now.lock().unwrap());
+            async move { axum::response::Redirect::temporary(&to) }
+        }))
+        .route("/releases/tag/{tag}", axum::routing::get(|| async { "a release" }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let latest = format!("http://{}/latest", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let asks = |c: &mut Config| {
+        c.update_check = true;
+        c.update_url = latest.clone();
+    };
+    let (batman, alfred) = (node_with("batman", asks).await, node_with("alfred", asks).await);
+    batman.d().init_fleet("test").unwrap();
+    alfred.d().join(&batman.addr(), &batman.d().pair_code().unwrap().code).await.unwrap();
+    until("two members everywhere", Duration::from_secs(10), || [&batman, &alfred].iter().all(|n| n.d().members().is_some_and(|m| m.active().count() == 2))).await;
+
+    let open = |n: &Node| n.d().alerts(false).unwrap().into_iter().filter(|a| a.kind == "update").collect::<Vec<_>>();
+    until("the release to be announced on both", Duration::from_secs(40), || [&batman, &alfred].iter().all(|n| !open(n).is_empty())).await;
+    let seen = open(&alfred);
+    assert_eq!(seen.len(), 1, "one alert for the fleet, not one for each machine: {seen:?}");
+    assert_eq!(seen[0].key, "update:v99.0.0");
+    assert_eq!(seen[0].title, "Wheelhouse 99.0.0 is out");
+    assert!(seen[0].detail.contains("wheelhouse upgrade"), "{}", seen[0].detail);
+
+    // Once the latest release is no newer than what the machines run, nothing is owed.
+    *tag.lock().unwrap() = "v0.0.1".into();
+    until("the alert to clear", Duration::from_secs(20), || [&batman, &alfred].iter().all(|n| open(n).is_empty())).await;
+
+    server.abort();
+    stop(vec![batman, alfred]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_told_not_to_ask_never_calls_for_the_latest_release() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = calls.clone();
+    let app = axum::Router::new().fallback(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        async { "asked" }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let latest = format!("http://{}/latest", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let quiet = node_with("quiet", |c| {
+        c.update_check = false;
+        c.update_url = latest.clone();
+    })
+    .await;
+    quiet.d().init_fleet("test").unwrap();
+    // Several times the interval at which it would have asked.
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(quiet.d().alerts(true).unwrap().iter().all(|a| a.kind != "update"));
+
+    server.abort();
+    stop(vec![quiet]).await;
 }

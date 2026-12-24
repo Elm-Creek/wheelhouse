@@ -10,25 +10,9 @@ use anyhow::{Context, Result, bail};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-const LATEST: &str = "https://github.com/Elm-Creek/wheelhouse/releases/latest";
+use wh_core::release::{LATEST, numbers as parse, tag_ok};
+
 const THIS: &str = env!("CARGO_PKG_VERSION");
-
-/// "v0.3.1" or "0.3.1" as numbers, for comparing.
-fn parse(v: &str) -> Option<Vec<u64>> {
-    let v = v.trim().trim_start_matches('v');
-    let core = v.split(['-', '+']).next()?;
-    let parts: Option<Vec<u64>> = core.split('.').map(|p| p.parse().ok()).collect();
-    parts.filter(|p| !p.is_empty())
-}
-
-fn tag_ok(tag: &str) -> bool {
-    tag.starts_with('v')
-        && tag.len() <= 32
-        && parse(tag).is_some()
-        && tag
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
-}
 
 /// The tag of the latest release: where GitHub's "latest" address leads.
 fn latest() -> Result<String> {
@@ -52,10 +36,9 @@ fn latest() -> Result<String> {
         bail!("could not reach GitHub to look for a newer release");
     }
     let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let tag = url.rsplit('/').next().unwrap_or_default().to_string();
-    if !url.contains("/releases/tag/") || !tag_ok(&tag) {
+    let Some(tag) = wh_core::release::tag_of(&url) else {
         bail!("GitHub did not name a release ({url})");
-    }
+    };
     Ok(tag)
 }
 
@@ -134,27 +117,4 @@ pub fn run(check: bool, version: Option<String>) -> Result<()> {
         "To bring your other machines of the same kind to this build: wheelhouse update-fleet"
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn versions_compare_as_numbers() {
-        assert!(parse("v0.10.0") > parse("0.9.3"));
-        assert!(parse("v1.0.0") > parse("v0.99.99"));
-        assert_eq!(parse("v0.1.0"), parse("0.1.0"));
-        assert_eq!(parse("v0.2.0-rc1"), Some(vec![0, 2, 0]));
-        assert_eq!(parse("latest"), None);
-    }
-
-    #[test]
-    fn only_release_names_reach_the_installer() {
-        assert!(tag_ok("v0.1.0"));
-        assert!(!tag_ok("0.1.0"));
-        assert!(!tag_ok("v0.1.0; rm -rf ~"));
-        assert!(!tag_ok("v0.1.0/../../x"));
-        assert!(!tag_ok("vlatest"));
-    }
 }

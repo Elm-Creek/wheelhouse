@@ -11,6 +11,7 @@ type Machine = {
   desktop_notify: boolean;
   notify_kind: string;
   notify_url: string;
+  update_check: boolean;
   tags: string[];
   machine: string;
   file: string;
@@ -307,6 +308,11 @@ export function Settings({ fleet }: { fleet: Fleet }) {
             </label>
           )}
         </div>
+        <h3>New releases</h3>
+        <label className="check">
+          <input type="checkbox" checked={s.update_check} onChange={(e) => set({ update_check: e.target.checked })} /> Ask GitHub once a day whether a newer Wheelhouse is out
+        </label>
+        <p className="muted">One request for a public address; nothing about {s.machine} or your fleet is sent, and nothing is installed. When a release is out and a machine runs something older, you get one alert.</p>
         <div className="actions">
           <button type="submit">Save and restart the daemon</button>
           <button type="button" onClick={() => act("send a test", post<{ sent: boolean }>("/v1/notify/test").then((r) => { if (!r.sent) throw new Error("no channel is set up; save one first"); }), "Test notification sent.")}>

@@ -214,6 +214,20 @@ impl Daemon {
                     add(Raise { key, kind: "spend".into(), title: format!("The fleet has used ${spent:.2} {what}, past your ${limit:.2} limit"), detail: "An estimate at API list prices. Nothing is stopped; this is a notice. Change the limit on Tokens and quota.".into(), ..Default::default() });
                 }
             }
+            // A newer release, until every machine that is up runs it. With the
+            // check on but no answer yet, an alert already raised is left alone.
+            let latest = self.latest_release.lock().unwrap().clone();
+            if latest.is_some() || !self.cfg.update_check {
+                mine.push("update:".to_string());
+            }
+            if let Some(tag) = latest {
+                let new = wh_core::release::numbers(&tag);
+                let behind: Vec<&str> = view.machines.iter().filter(|m| m.status != "offline" && wh_core::release::numbers(&m.version).is_some_and(|v| Some(v) < new)).map(|m| m.name.as_str()).collect();
+                if !behind.is_empty() {
+                    let who = if behind.len() == 1 { format!("{} runs", behind[0]) } else { format!("{} and {} run", behind[..behind.len() - 1].join(", "), behind[behind.len() - 1]) };
+                    add(Raise { key: format!("update:{tag}"), kind: "update".into(), title: format!("Wheelhouse {} is out", tag.trim_start_matches('v')), detail: format!("{who} an older version. Run `wheelhouse upgrade` on a machine to move it to the new one; Settings lists each machine's version."), ..Default::default() });
+                }
+            }
             let state = self.store.state_all()?;
             for m in view.machines.iter().filter(|m| m.status == "offline" && !m.is_self && m.last_seen_ago_ms.is_some()) {
                 if self.hears_the_fleet(&m.id, &state) {

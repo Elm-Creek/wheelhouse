@@ -467,6 +467,16 @@ replaces the programs where they are and restarts the daemon.
 Homebrew install is upgraded with `brew upgrade wheelhouse && wheelhouse
 install` instead.
 
+You are told when there is something to upgrade to. Once a day each daemon
+asks GitHub which release is the latest: one request for a public address,
+which carries nothing about the machine or the fleet. While any machine that
+is up runs something older, the fleet shows one alert, *Wheelhouse X is out*,
+which clears when the last of them has moved. Nothing is downloaded or
+installed until you run `wheelhouse upgrade`. To stop a machine asking, set
+`update_check = false` in its `config.toml`, or untick it in Settings; a
+machine that does not ask raises no such alert when it is the one watching
+the fleet.
+
 `wheelhouse update-fleet [machine…]` (or Settings → Wheelhouse version) sends
 this machine's `wheelhoused`, `wheelhouse` and `wh` to the other machines.
 Each checks the sender is a member, that every file matches the hash in the

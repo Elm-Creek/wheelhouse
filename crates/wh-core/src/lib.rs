@@ -7,6 +7,7 @@ pub mod clock;
 pub mod event;
 pub mod keys;
 pub mod paths;
+pub mod release;
 
 pub use clock::Clock;
 pub use event::{Author, EphEntry, Event, GENESIS_PREV};

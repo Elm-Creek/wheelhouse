@@ -42,6 +42,8 @@ pub struct Timing {
     pub keys: Duration,
     /// How often listening ports are looked for and links checked.
     pub ports: Duration,
+    /// How often GitHub is asked which release is the latest.
+    pub release_check: Duration,
 }
 
 impl Default for Timing {
@@ -67,6 +69,7 @@ impl Default for Timing {
             drift: Duration::from_secs(20),
             keys: Duration::from_secs(60),
             ports: Duration::from_secs(10),
+            release_check: Duration::from_secs(24 * 3600),
         }
     }
 }
@@ -120,6 +123,10 @@ pub struct Config {
     /// Where to send alerts for a phone: "ntfy", "pushover" or "webhook", with its address.
     pub notify_kind: String,
     pub notify_url: String,
+    /// Ask GitHub once a day which release is the latest, to say when one is out.
+    pub update_check: bool,
+    /// The address that leads to the latest release's page. Set in tests.
+    pub update_url: String,
     /// Where the programs are, for sending and receiving an update. Default: beside the running daemon. Set in tests.
     pub update_dir: Option<PathBuf>,
     pub timing: Timing,
@@ -149,6 +156,7 @@ struct FileConfig {
     alert_waiting_minutes: Option<u64>,
     desktop_notify: Option<bool>,
     notify: Option<Notify>,
+    update_check: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -214,6 +222,8 @@ impl Config {
             desktop_notify: true,
             notify_kind: String::new(),
             notify_url: String::new(),
+            update_check: true,
+            update_url: wh_core::release::LATEST.into(),
             update_dir: None,
             timing: Timing::default(),
         }
@@ -245,6 +255,7 @@ impl Config {
                 cfg.alert_waiting = Duration::from_secs(m * 60);
             }
             cfg.desktop_notify = f.desktop_notify.unwrap_or(cfg.desktop_notify);
+            cfg.update_check = f.update_check.unwrap_or(cfg.update_check);
             if let Some(n) = f.notify {
                 cfg.notify_kind = n.kind;
                 cfg.notify_url = n.url;
