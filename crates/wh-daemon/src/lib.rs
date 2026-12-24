@@ -181,7 +181,31 @@ fn host_name() -> String {
     }
 }
 
+/// launchd starts a process with room for 256 open files, which a daemon
+/// that serves peers and sessions can use up. Ask for what the system allows.
+fn raise_file_limit() {
+    #[cfg(unix)]
+    {
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: `lim` is a valid rlimit for both calls to read and write.
+        unsafe {
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) != 0 {
+                return;
+            }
+            // macOS refuses a soft limit above OPEN_MAX (10240) even when the hard limit is unlimited.
+            let want = lim.rlim_max.min(10240);
+            if lim.rlim_cur < want {
+                lim.rlim_cur = want;
+                if libc::setrlimit(libc::RLIMIT_NOFILE, &lim) != 0 {
+                    tracing::debug!("cannot raise the open file limit: {}", std::io::Error::last_os_error());
+                }
+            }
+        }
+    }
+}
+
 pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
+    raise_file_limit();
     std::fs::create_dir_all(&cfg.home).with_context(|| format!("creating {}", cfg.home.display()))?;
     #[cfg(unix)]
     {
@@ -327,6 +351,17 @@ pub async fn start(cfg: Config, over: Overrides) -> Result<Handle> {
     }));
     let app = peer::router(daemon.clone());
     tasks.push(tokio::spawn(async move {
+        // A peer that goes to sleep or drops off the network never closes its
+        // connections, so without probes they stay open here until the
+        // process runs out of file descriptors.
+        let peer_listener = axum::serve::ListenerExt::tap_io(peer_listener, |tcp| {
+            let probe = socket2::TcpKeepalive::new().with_time(Duration::from_secs(60)).with_interval(Duration::from_secs(15));
+            #[cfg(unix)]
+            let probe = probe.with_retries(4);
+            if let Err(e) = socket2::SockRef::from(&*tcp).set_tcp_keepalive(&probe) {
+                tracing::debug!("cannot turn on keepalive for a peer connection: {e}");
+            }
+        });
         if let Err(e) = axum::serve(peer_listener, app).await {
             tracing::error!("peer API stopped: {e}");
         }
